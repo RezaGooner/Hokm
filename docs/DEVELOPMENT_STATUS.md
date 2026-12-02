@@ -1,4 +1,4 @@
-# Development status — 0.15.0 candidate
+# Development status — 0.16.0 candidate
 - [x] 0.12.0 native CI successful (46919063199); original card and sound archives prepared by CI.
 - [x] Offline rules, configurable scoring, ace draw, save/resume, statistics.
 - [x] Four AI policies, public inference, single-observer ISMCTS; 176-round benchmark. Further ranking improvements open.
@@ -12,10 +12,12 @@
 - [x] 0.14.0 fan hand, raised legal cards, larger trump ace, compact six-contract chooser; Saras/Naras implemented in rules, AI, save/restore and LAN protocol 2.
 - [x] 0.14.0 CI successful (46927520105, 46927520037); device reported chooser sizing bug.
 - [x] 0.15.0 explicit bounded chooser, real public first-ace draw animation and host draw lock (LAN protocol 3), first-cut and overcut crack effects.
-- [ ] Verify 0.15.0 CI and device appearance, memory, animation, hotspot and ads including theme unlock persistence.
-- [ ] Owner BYekan fonts must be supplied by owner in authorized repository; pinned OFL Vazirmatn fallback remains.
+- [x] 0.15.0 CI successful (46930062400, 46930061912).
+- [x] Owner confirmed advertising and rewarded theme unlock function on device; current Persian font accepted, no BYekan change requested.
+- [x] 0.16.0 AI-only revision: paired compatible-deal rollouts, team-aware simulation, small sampled endgame alpha-beta, root-guided ISMCTS, soft time budgets.
+- [ ] Verify 0.16.0 CI, benchmark and actual-device AI latency; device appearance, memory, animation and hotspot validation remain.
 - [x] Automatic reconnect across transient network loss implemented and covered by loopback tests in prior versions.
-- [ ] Improve AI ranking on independent seeds and validate reconnect on real devices.
+- [ ] Confirm strength ranking on new independent seeds; validate reconnect on real devices.
 - [ ] Actual phone screenshots, privacy disclosure verification, publisher contacts, store policy check.
 - [ ] Signing secrets, verified release APK/AAB for both stores.
 Public repo; never commit secrets or unauthorized third-party assets. Debug builds only until release verification.

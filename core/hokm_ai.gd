@@ -3,6 +3,10 @@ const Rules = preload("res://core/hokm_rules.gd")
 var rng := RandomNumberGenerator.new()
 var sample_budget: int = 8
 var use_tree_search: bool = true
+# Soft wall-clock budgets; deterministic benchmark can disable them.
+var enforce_time_budget: bool = true
+var hard_budget_ms: int = 42
+var professional_budget_ms: int = 115
 
 func _init() -> void:
 	rng.randomize()
@@ -46,9 +50,12 @@ func choose_card(obs: Dictionary, difficulty: int) -> int:
 		return _medium(legal,trick,seat,trump)
 	var info := infer(obs)
 	var fallback := _hard(legal,trick,seat,trump,info)
-	if difficulty == 2:
-		return fallback
-	return _ismcts(obs,legal,info,fallback) if use_tree_search else _monte_carlo(obs,legal,info,fallback)
+	var deadline: int = Time.get_ticks_usec() + (hard_budget_ms if difficulty == 2 else professional_budget_ms)*1000 if enforce_time_budget else 0
+	var paired := _paired_search(obs,legal,info,fallback,difficulty,deadline)
+	var candidate: int = paired["best"]
+	if difficulty == 2 or not use_tree_search or _expired(deadline):
+		return candidate
+	return _ismcts(obs,legal,info,candidate,paired,deadline)
 
 func _cost(card: int, trump: int) -> float:
 	return float(Rules.strength(card,trump)) + (16.0 if Rules.suit(card) == trump else 0.0)
@@ -146,6 +153,168 @@ func _hard(legal: Array, trick: Array, seat: int, trump: int, info: Dictionary) 
 			best_score = score
 			best = card
 	return best
+
+func _expired(deadline: int) -> bool:
+	return deadline > 0 and Time.get_ticks_usec() >= deadline
+
+# A bit per rank, in contract-specific strength order. Only the union of
+# remaining cards is used, never a real opponent's hand or its ownership.
+func _public_masks(obs: Dictionary) -> Array:
+	var masks := [8191,8191,8191,8191]
+	var groups: Array = obs["history"].duplicate()
+	groups.append(obs["trick"])
+	var trump: int = obs["trump"]
+	for group in groups:
+		for entry in group:
+			var id := int(entry[1])
+			masks[Rules.suit(id)] &= ~(1 << Rules.strength(id,trump))
+	return masks
+
+func _state_for(obs: Dictionary, world: Array, masks: Array) -> Dictionary:
+	return {"hands":world.duplicate(true),"trick":obs["trick"].duplicate(true),"taken":obs["tricks"].duplicate(),"actor":int(obs["seat"]),"done":false,"remaining":masks.duplicate()}
+
+# Rollouts use an acting player's own simulated hand, public rank masks and
+# the current trick. Partners are a team, not four selfish players.
+func _tactical(hand: Array, legal: Array, trick: Array, seat: int, trump: int, remaining: Array) -> int:
+	if legal.size() == 1:
+		return int(legal[0])
+	var own := [0,0,0,0]
+	var lengths := [0,0,0,0]
+	for value in hand:
+		var id := int(value)
+		var s := Rules.suit(id)
+		own[s] |= 1 << Rules.strength(id,trump)
+		lengths[s] += 1
+	var current := Rules.winning_seat(trick,trump)
+	var partner := current >= 0 and current%2 == seat%2
+	var last := trick.size() == 3
+	var best := int(legal[0])
+	var best_score := -INF
+	for value in legal:
+		var card := int(value)
+		var s := Rules.suit(card)
+		var rank := Rules.strength(card,trump)
+		var other_mask: int = int(remaining[s]) & ~int(own[s])
+		var higher := 0
+		for k in range(rank+1,13):
+			if (other_mask & (1 << k)) != 0:
+				higher += 1
+		var top := higher == 0
+		var is_trump := s == trump
+		var cost := rank*0.48 + (7.5 if is_trump else 0.0) + (4.0 if top else 0.0)
+		var score := -cost
+		if trick.is_empty():
+			# Cash established winners, promote long suits, retain isolated trumps.
+			score = 10.0 if top else 3.0-rank*0.17-higher*0.9
+			score += minf(4.0,float(lengths[s])*0.8)
+			if not top and rank >= 9:
+				score += 2.0
+			if is_trump:
+				score += 3.0 if top and lengths[s] >= 3 else -5.0
+		else:
+			var candidate := trick.duplicate()
+			candidate.append([seat,card])
+			var wins := Rules.winning_seat(candidate,trump) == seat
+			if not partner and wins:
+				score += 29.0 if last else 18.0
+				if not last:
+					score += 3.0 if top else -higher*1.1
+			elif partner and wins:
+				# Fourth hand should never spend a winner on an already-won trick.
+				score -= 13.0 if last else 6.0
+			if not wins and not is_trump and lengths[s] == 1:
+				score += 2.4 # establish a void
+		if score > best_score:
+			best_score = score
+			best = card
+	return best
+
+func _finish_simulation(state: Dictionary, obs: Dictionary, team: int, trump: int) -> float:
+	for step in range(52):
+		if state["done"]:
+			break
+		var actor: int = state["actor"]
+		var hand: Array = state["hands"][actor]
+		var legal := Rules.legal_from(hand,state["trick"])
+		if legal.is_empty():
+			break
+		_sim_play(state,_tactical(hand,legal,state["trick"],actor,trump,state["remaining"]),trump)
+	return _tree_reward(state,obs,team)
+
+# Exact alpha-beta is limited to tiny *hypothetical* endgames (<=2 cards
+# each). It is not access to the actual hidden cards, nor a proof under
+# imperfect information; we average across sampled compatible deals.
+func _endgame(state: Dictionary, obs: Dictionary, team: int, trump: int, alpha: float, beta: float) -> float:
+	if state["done"]:
+		return _tree_reward(state,obs,team)
+	var actor: int = state["actor"]
+	var legal := Rules.legal_from(state["hands"][actor],state["trick"])
+	if legal.is_empty():
+		return _tree_reward(state,obs,team)
+	var maximizing := actor%2 == team
+	var best := -INF if maximizing else INF
+	var lo := alpha
+	var hi := beta
+	for value in legal:
+		var next := state.duplicate(true)
+		_sim_play(next,int(value),trump)
+		var score := _endgame(next,obs,team,trump,lo,hi)
+		if maximizing:
+			best = maxf(best,score)
+			lo = maxf(lo,best)
+		else:
+			best = minf(best,score)
+			hi = minf(hi,best)
+		if hi <= lo:
+			break
+	return best
+
+# Complete blocks: each candidate faces the identical sampled deal. Never
+# compare a half-finished block, which would bias the earlier candidates.
+func _paired_search(obs: Dictionary, legal: Array, info: Dictionary, fallback: int, difficulty: int, deadline: int) -> Dictionary:
+	var sums: Dictionary = {}
+	for value in legal:
+		sums[int(value)] = 0.0
+	var completed := 0
+	var worlds: Array = []
+	var masks := _public_masks(obs)
+	var seat: int = obs["seat"]
+	var trump: int = obs["trump"]
+	var team := seat%2
+	var tiny := int(obs["counts"].max()) <= 2
+	var wanted := clampi(sample_budget,3,10) if difficulty == 2 else clampi(sample_budget*2,8,24)
+	# Reserve some of the professional budget for information-set tree search.
+	var paired_deadline := deadline
+	if difficulty == 3 and deadline > 0:
+		paired_deadline = Time.get_ticks_usec()+maxi(1000,int((deadline-Time.get_ticks_usec())*0.65))
+	for i in range(wanted):
+		if completed > 0 and _expired(paired_deadline):
+			break
+		var world := sample_world(obs,info)
+		if world.is_empty():
+			continue
+		var block: Dictionary = {}
+		for value in legal:
+			var card := int(value)
+			var state := _state_for(obs,world,masks)
+			_sim_play(state,card,trump)
+			block[card] = _endgame(state,obs,team,trump,-INF,INF) if tiny and difficulty == 3 else _finish_simulation(state,obs,team,trump)
+		for value in legal:
+			sums[int(value)] += float(block[int(value)])
+		worlds.append(world)
+		completed += 1
+	var best := fallback
+	var best_score := -INF
+	if completed > 0:
+		for value in legal:
+			var card := int(value)
+			var score := float(sums[card])/completed
+			# Break near ties with the public card-counting heuristic.
+			score += 0.025 if card == fallback else 0.0
+			if score > best_score:
+				best_score = score
+				best = card
+	return {"best":best,"sums":sums,"count":completed,"worlds":worlds,"masks":masks}
 
 func _shuffle(items: Array) -> void:
 	for i in range(items.size()-1,0,-1):
@@ -265,6 +434,8 @@ func _tree_node() -> Dictionary:
 
 func _sim_play(state: Dictionary, card: int, trump: int) -> void:
 	var p: int = state["actor"]
+	if state.has("remaining"):
+		state["remaining"][Rules.suit(card)] &= ~(1 << Rules.strength(card,trump))
 	state["hands"][p].erase(card)
 	state["trick"].append([p,card])
 	if state["trick"].size() == 4:
@@ -292,9 +463,12 @@ func _tree_reward(state: Dictionary, obs: Dictionary, team: int) -> float:
 		magnitude = 1.0
 	return (magnitude if winner == team else -magnitude)+0.01*diff/7.0
 
-func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int) -> int:
-	var worlds: Array = []
-	for i in range(clampi(sample_budget*2,4,24)):
+func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int, paired: Dictionary, deadline: int) -> int:
+	var worlds: Array = paired["worlds"]
+	# Mix in fresh compatible worlds, within the remaining budget.
+	for i in range(4):
+		if _expired(deadline):
+			break
 		var world := sample_world(obs,info)
 		if not world.is_empty():
 			worlds.append(world)
@@ -305,8 +479,11 @@ func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int
 	var team := seat%2
 	var trump: int = obs["trump"]
 	var iterations := clampi(sample_budget*10,24,128)
+	var masks: Array = paired["masks"]
 	for iteration in range(iterations):
-		var state := {"hands":worlds[rng.randi_range(0,worlds.size()-1)].duplicate(true),"trick":obs["trick"].duplicate(true),"taken":obs["tricks"].duplicate(),"actor":seat,"done":false}
+		if _expired(deadline):
+			break
+		var state := _state_for(obs,worlds[rng.randi_range(0,worlds.size()-1)],masks)
 		var node := root
 		var path: Array = [node]
 		# Select/expand with only actions legal in this determinization.
@@ -339,7 +516,9 @@ func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int
 					var visits := float(child["visits"])
 					var mean := float(child["value"])/visits
 					var exploitation := mean if actor%2 == team else -mean
-					var score := exploitation+0.85*sqrt(log(maxf(1.0,float(child["availability"])))/visits)
+					var score := exploitation+0.65*sqrt(log(maxf(1.0,float(child["availability"])))/visits)
+					if depth == 0 and int(paired["count"]) > 0:
+						score += 0.32*float(paired["sums"][c])/int(paired["count"])/(1.0+visits*0.08)
 					if score > best_score:
 						best_score = score
 						chosen = c
@@ -348,16 +527,7 @@ func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int
 			_sim_play(state,chosen,trump)
 			if expanded:
 				break
-		# Rollout uses only the simulated acting player's legal hand and public trick.
-		for step in range(52):
-			if state["done"]:
-				break
-			var actor: int = state["actor"]
-			var legal := Rules.legal_from(state["hands"][actor],state["trick"])
-			if legal.is_empty():
-				break
-			_sim_play(state,_medium(legal,state["trick"],actor,trump),trump)
-		var reward := _tree_reward(state,obs,team)
+		var reward := _finish_simulation(state,obs,team,trump)
 		for visited in path:
 			visited["visits"] += 1
 			visited["value"] += reward
@@ -366,12 +536,17 @@ func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int
 	for value in legal_root:
 		var c := int(value)
 		var child: Dictionary = root["children"].get(c,{})
-		if int(child.get("visits",0)) == 0:
+		var visits := int(child.get("visits",0))
+		var count := int(paired["count"])
+		if visits == 0 and count == 0:
 			continue
-		# Visit count is robust against high variance in rarely explored moves.
-		var score := float(child["visits"])+0.15*float(child["value"])/float(child["visits"])
+		var base := float(paired["sums"][c])/maxi(1,count)
+		# Paired results anchor the estimate; tree results are noisy and
+		# must not erase a better root estimate after just a few visits.
+		var weight := minf(0.35,float(visits)/(maxi(1,count)*4.0+visits))
+		var score := lerpf(base,float(child.get("value",0.0))/maxi(1,visits),weight) if count > 0 else float(child.get("value",0.0))/maxi(1,visits)
 		if c == fallback:
-			score += 0.001
+			score += 0.012
 		if score > best_score:
 			best_score = score
 			best = c
