@@ -66,6 +66,8 @@ jobs:
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > "$HOME/.config/godot/editor_settings-4.5.tres"
       - name: Prepare supplied card assets
         run: python3 scripts/prepare-cards.py
+      - name: Prepare supplied sounds
+        run: python3 scripts/prepare-sounds.py
       - name: Fetch licensed Persian fallback font
         shell: bash
         run: bash scripts/prepare-fonts.sh

@@ -42,6 +42,11 @@ func _run() -> void:
 	main._show_menu()
 	await process_frame
 	check(main.current_screen == "menu", "Menu loads")
+	main._show_about()
+	await process_frame
+	check(main.current_screen == "about","About and privacy page")
+	main._show_menu()
+	await process_frame
 	main._show_tutorial()
 	await process_frame
 	check(main.current_screen == "tutorial","Tutorial loads")

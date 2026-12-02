@@ -45,6 +45,8 @@ var lan_ip: String = ""
 var lan_seat: int = -1
 var lan_team_random: bool = true
 var font_family_used: String = ""
+var heading_font: Font
+var sound_bus: String = "Master"
 var end_ad_attempted: bool = false
 var flight_times: Dictionary = {}
 var flight_sources: Dictionary = {}
@@ -85,6 +87,9 @@ func _apply_persian_font() -> void:
 				theme = Theme.new()
 				theme.default_font = loaded
 				font_family_used = loaded.get_font_name()
+				var bold_path: String = "res://assets/fonts/BYekan+ Bold.ttf" if path.contains("BYekan") else "res://assets/fonts/Vazirmatn-Bold.ttf"
+				if ResourceLoader.exists(bold_path):
+					heading_font = load(bold_path) as Font
 				return
 	push_warning("Persian bundled font missing")
 
@@ -120,6 +125,8 @@ func _label(value: String, font_size: int = 20) -> Label:
 	label.text_direction = Control.TEXT_DIRECTION_AUTO
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size",font_size)
+	if heading_font != null and font_size >= 24:
+		label.add_theme_font_override("font",heading_font)
 	label.add_theme_color_override("font_color",Color("#fff6e2"))
 	return label
 
@@ -183,6 +190,8 @@ func _size_menu() -> void:
 
 func _section(parent: Node, title: String) -> void:
 	var heading := _label(title,20)
+	if heading_font != null:
+		heading.add_theme_font_override("font",heading_font)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	heading.add_theme_color_override("font_color",Appearance.palette(profile.theme_index)[2])
 	parent.add_child(heading)
@@ -227,9 +236,10 @@ func _show_menu() -> void:
 	_menu_button(col,"تنظیمات",_show_settings)
 	_menu_button(col,"آمار بازی",_show_stats)
 	_menu_button(col,"آموزش و قوانین حکم",_show_tutorial)
+	_menu_button(col,"درباره بازی و حریم خصوصی",_show_about)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۱۱٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۱۲٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -300,6 +310,15 @@ func _show_settings() -> void:
 	sound.button_pressed = profile.sound
 	col.add_child(sound)
 	sound.toggled.connect(func(on): profile.sound = on; profile.write_profile())
+	var volume := HSlider.new()
+	volume.min_value = 0
+	volume.max_value = 100
+	volume.step = 5
+	volume.value = profile.sound_volume
+	volume.custom_minimum_size.y = 30
+	col.add_child(_label("بلندی صدا",16))
+	col.add_child(volume)
+	volume.value_changed.connect(func(value): profile.sound_volume = int(value); profile.write_profile())
 	_section(col,"قوانین امتیازدهی")
 	_select(col,"امتیاز پایان مسابقه",range(1,22),profile.target-1,func(i): profile.target = i+1; profile.write_profile())
 	_select(col,"امتیاز کوت",range(1,6),profile.kot-1,func(i): profile.kot = i+1; profile.write_profile())
@@ -660,7 +679,7 @@ func _on_trump(s: int) -> void:
 	if not busy and game.choose_trump(0,s):
 		deal_pending = true
 		_save_match()
-		_play_sound("shuffle")
+		_play_sound("shuffleandbridge")
 		_advance()
 
 func _apply_card(seat: int, card: int) -> bool:
@@ -673,7 +692,7 @@ func _apply_card(seat: int, card: int) -> bool:
 	_start_flight(card)
 	if game.history.size() > old_history:
 		_begin_collection(game.history.back())
-	_play_sound("contact1")
+	_play_sound("contact1" if (game.history.size()+game.trick.size())%2 == 0 else "contact2")
 	if old_phase == "play" and game.phase in ["round_over","match_over"]:
 		profile.rounds += 1
 		if game.tricks[0] == 7 and game.tricks[1] == 0:
@@ -760,7 +779,7 @@ func _advance() -> void:
 		_refresh()
 
 func _play_sound(key: String) -> void:
-	if not profile.sound:
+	if not profile.sound or profile.sound_volume == 0:
 		return
 	if not sound_cache.has(key):
 		var path := "res://assets/sounds/%s.wav" % key
@@ -771,7 +790,7 @@ func _play_sound(key: String) -> void:
 			var stream := AudioStreamWAV.new()
 			stream.format = AudioStreamWAV.FORMAT_16_BITS
 			stream.mix_rate = 22050
-			var duration := 0.30 if key in ["shuffle","finish"] else 0.08
+			var duration := 0.30 if key in ["shuffle","shuffleandbridge","finish"] else 0.10
 			var samples := int(duration*stream.mix_rate)
 			var bytes := PackedByteArray()
 			bytes.resize(samples*2)
@@ -783,7 +802,7 @@ func _play_sound(key: String) -> void:
 			stream.data = bytes
 			sound_cache[key] = stream
 	audio.stream = sound_cache[key]
-	audio.volume_db = -12
+	audio.volume_db = linear_to_db(maxf(0.001,float(profile.sound_volume)/100.0))-8.0
 	audio.play()
 
 func _seat_name(seat: int) -> String:
@@ -1094,6 +1113,7 @@ func _begin_collection(group: Array) -> void:
 	collect_duration = Motion.LAN_COLLECTION if lan_mode else Motion.collect_duration(profile.speed)
 	collect_started = Time.get_ticks_msec()
 	animated_card = -1
+	_play_sound("cut")
 
 func _collection_progress() -> float:
 	return clampf((Time.get_ticks_msec()-collect_started)/(1000.0*collect_duration),0.0,1.0)
@@ -1213,3 +1233,20 @@ func _show_history() -> void:
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
+
+func _show_about() -> void:
+	current_screen = "about"
+	_clear()
+	root.add_child(_label("درباره حکم",30))
+	var col := _center_menu()
+	col.add_child(_logo(94))
+	col.add_child(_label("ساخته شده توسط رضا اسدی",19))
+	_section(col,"حریم خصوصی")
+	for paragraph in [
+		"تنظیمات، آمار و بازی ذخیره‌شده تک‌نفره در حافظه محلی دستگاه نگهداری می‌شوند.",
+		"بازی چندنفره از شبکه محلی و نشانی IP میزبان استفاده می‌کند. نام انتخابی و وضعیت بازی برای بازیکنان همان اتاق ارسال می‌شود. از شبکه مورد اعتماد استفاده کنید.",
+		"نسخه دارای تبلیغات از SDK تپسل استفاده می‌کند. برای دریافت تبلیغات ممکن است سرویس تبلیغاتی اطلاعات دستگاه و اتصال را مطابق سیاست خودش پردازش کند. بازی تک‌نفره بدون اینترنت نیز قابل انجام است.",
+		"پاک کردن داده‌های برنامه از تنظیمات اندروید، آمار و تنظیمات ذخیره‌شده محلی را حذف می‌کند."
+	]:
+		col.add_child(_label(paragraph,16))
+	_menu_button(root,"بازگشت",_show_menu)

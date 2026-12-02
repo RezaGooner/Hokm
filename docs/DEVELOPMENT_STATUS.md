@@ -1,18 +1,15 @@
-# Development status — 0.11.0 candidate
-- [x] Android build infrastructure; 0.10.0 ordinary/native CI success.
+# Development status — 0.12.0 candidate
+- [x] 0.11.0 native CI: 337 owner card assets validated and APK built (run 46915564098).
 - [x] Offline rules, configurable scoring, ace draw, save/resume, statistics.
-- [x] Five procedural themes, SVG icon/avatars, independent fallback face/back choices.
-- [x] Four AI policies; public inference; 0.10.0 single-observer ISMCTS and 176-round benchmark completed: 38/48 medium vs easy, 23/48 hard vs medium, 24/48 professional vs hard, 15/32 ISMCTS vs flat; no demonstrated monotonic ranking.
-- [x] LAN hosting, discovery/IP, seat selection, bot substitution, manual and bounded automatic reconnect.
-- [x] Responsive menus, Persian Vazirmatn fallback, charts, SVG suit icons.
-- [x] SDK integration: standard banner, LAN rewarded gate and match-end interstitial; native compilation proven, delivery on phones not confirmed.
-- [x] Concealed team trick counters, public trick history, tutorial.
-- [x] 0.10.0 implementation: persistent time-based curved card flights, eased staggered collection, stable stack positions, deal animation and procedural theme polish.
-- [x] 0.10.0 APK/tests and benchmark verified; CI latency 15.58 ms average, 42.73 ms max.
-- [x] 0.11.0 original-card archive validation/extraction, independent selection and pack 5 alternate setting implemented.
-- [ ] Upload owner-approved Hokm_card_assets.zip; verify original-card APK and resource checks.
-- [ ] Verify phone latency and animation, real hotspot and ads.
-- [ ] Install original card packs, WAVs and BYekan fonts after licensing confirmation; fallback assets remain.
-- [ ] Final artwork polish and real on-device screenshots.
-- [ ] Release signing secrets, store policy check, verify signed Myket/Bazaar APK/AAB.
-Public repo; never commit secrets or unconfirmed third-party assets. Debug builds only until release verification.
+- [x] Four AI policies, public inference, single-observer ISMCTS; 176-round benchmark completed. Ranking improvement remains open.
+- [x] LAN hosting, discovery/IP, seat selection, bots, reconnect.
+- [x] Responsive menus, Persian fallback font, charts, original cards/backs and alternative setting.
+- [x] Three SDK ad types integrated. Real delivery testing open.
+- [x] Trick collection, animation, public history, tutorial.
+- [x] 0.12.0 vector table themes, updated icon, volume slider, sound event routing, regular/bold font selection, about/privacy UI, store description and privacy draft.
+- [ ] Upload owner WAV archive; validate and build. Owner BYekan fonts must be supplied by owner in authorized repository; fallback Vazirmatn remains.
+- [ ] Verify 0.12.0 CI, device graphics, memory, animation, real hotspot and ads.
+- [ ] Improve hard/pro difficulty ranking and benchmark on independent seeds.
+- [ ] Actual phone screenshots, privacy disclosure verification, publisher contacts, store policy check.
+- [ ] Signing secrets, verified release APK/AAB for both stores.
+Public repo; never commit secrets or unauthorized third-party assets. Debug builds only until release verification.

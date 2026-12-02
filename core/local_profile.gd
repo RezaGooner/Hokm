@@ -9,6 +9,7 @@ var back_index: int = 0
 var difficulty: int = 1
 var speed: int = 1
 var sound: bool = true
+var sound_volume: int = 75
 var target: int = 7
 var kot: int = 2
 var hakim_kot: int = 3
@@ -30,6 +31,7 @@ func load_profile() -> void:
 	difficulty = clampi(int(cfg.get_value("settings","difficulty",1)),0,3)
 	speed = clampi(int(cfg.get_value("settings","speed",1)),0,2)
 	sound = bool(cfg.get_value("settings","sound",true))
+	sound_volume = clampi(int(cfg.get_value("settings","sound_volume",75)),0,100)
 	target = clampi(int(cfg.get_value("settings","target",7)),1,21)
 	kot = clampi(int(cfg.get_value("settings","kot",2)),1,5)
 	hakim_kot = clampi(int(cfg.get_value("settings","hakim_kot",3)),1,5)
@@ -43,7 +45,7 @@ func load_profile() -> void:
 
 func write_profile() -> Error:
 	var cfg := ConfigFile.new()
-	for pair in [["theme",theme_index],["face",face_pack],["face_alternate",face_alternate],["back",back_index],["difficulty",difficulty],["speed",speed],["sound",sound],["target",target],["kot",kot],["hakim_kot",hakim_kot]]:
+	for pair in [["theme",theme_index],["face",face_pack],["face_alternate",face_alternate],["back",back_index],["difficulty",difficulty],["speed",speed],["sound",sound],["sound_volume",sound_volume],["target",target],["kot",kot],["hakim_kot",hakim_kot]]:
 		cfg.set_value("settings",pair[0],pair[1])
 	for pair in [["wins",wins],["losses",losses],["rounds",rounds],["kots",kots],["hakim_kots",hakim_kots]]:
 		cfg.set_value("stats",pair[0],pair[1])

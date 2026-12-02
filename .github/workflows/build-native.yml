@@ -8,6 +8,8 @@ on:
       - 'project.godot'
       - 'assets/**'
       - 'Hokm_card_assets.zip'
+      - 'Hokm_sound_assets.zip'
+      - 'scripts/prepare-sounds.py'
       - 'scripts/prepare-cards.py'
       - 'native_ads/**'
       - 'addons/hokm_ads/**'
@@ -66,7 +68,11 @@ jobs:
             echo "::error::Set TAPSELL_APP_KEY in repository Actions secrets first."
             exit 1
           fi
-          gradle -p native_ads assembleRelease --no-daemon
+          for attempt in 1 2 3; do
+            if gradle -p native_ads assembleRelease --no-daemon; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep 10
+          done
           cp native_ads/build/outputs/aar/*.aar addons/hokm_ads/HokmAds.aar
       - name: Install Godot and source template
         shell: bash
@@ -88,6 +94,8 @@ jobs:
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > "$HOME/.config/godot/editor_settings-4.5.tres"
       - name: Prepare supplied card assets
         run: python3 scripts/prepare-cards.py
+      - name: Prepare supplied sounds
+        run: python3 scripts/prepare-sounds.py
       - name: Fetch licensed Persian fallback font
         shell: bash
         run: bash scripts/prepare-fonts.sh
