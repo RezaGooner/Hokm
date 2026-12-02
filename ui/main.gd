@@ -10,6 +10,7 @@ const Ads = preload("res://core/ads_controller.gd")
 const Store = preload("res://core/store_config.gd")
 const Motion = preload("res://ui/card_motion.gd")
 const StatsChart = preload("res://ui/stats_charts.gd")
+const CutBurst = preload("res://ui/cut_burst.gd")
 const Crown = preload("res://assets/branding/crown.svg")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
@@ -30,7 +31,11 @@ var score_label: Label
 var board: Control
 var actions: HBoxContainer
 var cards: Control
-var trump_dialog: PanelContainer
+var trump_dialog: Panel
+var ace_drawing: bool = false
+var ace_sequence: Array = []
+var ace_started: float = 0.0
+var ace_visible: int = 0
 var trump_choice_pending: bool = false
 var hand_scroll: ScrollContainer
 var current_screen := "intro"
@@ -104,6 +109,8 @@ func _clear() -> void:
 	trump_dialog = null
 	trump_choice_pending = false
 	if current_screen != "game":
+		ace_drawing = false
+		ace_sequence = []
 		_reset_collection()
 	menu_content = null
 	menu_scroll = null
@@ -261,7 +268,7 @@ func _show_menu() -> void:
 	_menu_button(col,"درباره بازی و حریم خصوصی",_show_about)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۱۴٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۱۵٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -464,14 +471,16 @@ func _start_match() -> void:
 	game.kot_points = profile.kot
 	game.hakim_kot_points = profile.hakim_kot
 	game.start_match()
+	_begin_ace_draw(game.ace_draw)
 	animated_card = -1
 	deal_pending = true
 	_save_match()
 	_play_sound("shuffle")
 	_show_game()
-	_advance()
 
 func _resume() -> void:
+	ace_drawing = false
+	ace_sequence = []
 	_reset_collection()
 	end_ad_attempted = false
 	var restored = Profile.restore(profile.saved)
@@ -579,7 +588,7 @@ func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	var panel := PanelContainer.new()
 	var p := Appearance.palette(profile.theme_index)
 	var highlighted := (game.phase == "play" and game.turn == seat) or (game.phase == "choose_trump" and game.hakim == seat)
-	var is_hakim := seat == game.hakim
+	var is_hakim := seat == game.hakim and (not ace_drawing or ace_visible >= ace_sequence.size())
 	var frame := Appearance.style(Color(p[0],0.90),Color("#ffe29b") if is_hakim else (Color(p[2]) if highlighted else Color(p[2],0.28)),10,3 if is_hakim else (2 if highlighted else 1))
 	if is_hakim:
 		frame.shadow_color = Color("#ffc44d88")
@@ -620,6 +629,11 @@ func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(name_label)
 	var count: int = game.hands[seat].size()
+	if ace_drawing:
+		count = 0
+		for i in range(ace_visible):
+			if int(ace_sequence[i][0]) == seat:
+				count += 1
 	var detail := _label("%d کارت" % count,12)
 	detail.autowrap_mode = TextServer.AUTOWRAP_OFF
 	detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -646,6 +660,9 @@ func _draw_board() -> void:
 	var side_x := minf(dx-panel_size.x*0.5-card_size.x*0.5-4.0,card_size.x+9.0)
 	var vertical_y := minf(dy-panel_size.y*0.5-card_size.y*0.5-4.0,card_size.y*0.62+6.0)
 	var positions: Array = [Vector2(0.5,0.5+maxf(0.0,vertical_y)/height),Vector2(0.5-maxf(0.0,side_x)/width,0.5),Vector2(0.5,0.5-maxf(0.0,vertical_y)/height),Vector2(0.5+maxf(0.0,side_x)/width,0.5)]
+	if ace_drawing:
+		_draw_ace_cards(positions,card_size,Vector2(width,height))
+		return
 	for entry in shown:
 		var seat := int(entry[0])
 		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size,false,false,profile.face_alternate)
@@ -696,7 +713,7 @@ func _update_trump_card() -> void:
 		trump_holder.add_child(_label("؟",22))
 
 func _sync_trump_dialog() -> void:
-	var wanted := game.phase == "choose_trump" and game.hakim == 0
+	var wanted := game.phase == "choose_trump" and game.hakim == 0 and not ace_drawing
 	if not wanted:
 		trump_choice_pending = false
 		if is_instance_valid(trump_dialog):
@@ -705,45 +722,53 @@ func _sync_trump_dialog() -> void:
 		return
 	if trump_choice_pending or is_instance_valid(trump_dialog) or (busy and not lan_mode):
 		return
-	trump_dialog = PanelContainer.new()
+	# Plain Panel, not Container: no wrapping/minimum-size feedback loop.
+	trump_dialog = Panel.new()
 	trump_dialog.name = "TrumpDialog"
 	trump_dialog.z_index = 20
+	trump_dialog.clip_contents = true
 	var frame := Appearance.style(Color("#11251f"),Color("#ffe29b"),16,2)
-	frame.set_content_margin_all(12)
-	frame.shadow_size = 12
-	frame.shadow_color = Color("#000000aa")
+	frame.shadow_size = 10
+	frame.shadow_color = Color("#00000099")
 	trump_dialog.add_theme_stylebox_override("panel",frame)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation",8)
-	trump_dialog.add_child(col)
-	col.add_child(_label("حاکم، حکم را انتخاب کنید",20))
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation",7)
-	grid.add_theme_constant_override("v_separation",7)
-	col.add_child(grid)
+	add_child(trump_dialog)
+	trump_dialog.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	trump_dialog.size = Vector2(350,204)
+	var heading := _label("حاکم، حکم را انتخاب کنید",20)
+	heading.autowrap_mode = TextServer.AUTOWRAP_OFF
+	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	trump_dialog.add_child(heading)
+	heading.position = Vector2(10,8)
+	heading.size = Vector2(330,37)
 	for mode in range(6):
 		var caption: String = str(Appearance.SUIT_NAMES[mode]) if mode < 4 else ("سرس" if mode == Rules.SARAS else "نرس")
 		var choice := _button(caption,48)
-		choice.custom_minimum_size.x = 84
+		choice.custom_minimum_size = Vector2(0,0)
+		choice.set_meta("contract",mode)
+		choice.name = "Contract%d" % mode
 		if mode < 4:
 			choice.icon = Appearance.SUIT_ICONS[mode]
 			choice.expand_icon = true
-		choice.set_meta("contract",mode)
-		grid.add_child(choice)
+			choice.add_theme_constant_override("icon_max_width",21)
+		trump_dialog.add_child(choice)
+		choice.position = Vector2(12+(mode%3)*110,52+floori(mode/3.0)*53)
+		choice.size = Vector2(106,48)
 		choice.pressed.connect(_choose_contract.bind(mode))
-	col.add_child(_label("سرس: آس بزرگ‌تر • نرس: ۲ بزرگ‌تر\nبدون خال حکم",14))
-	add_child(trump_dialog)
-	trump_dialog.set_anchors_preset(Control.PRESET_CENTER)
-	trump_dialog.size = Vector2(302,0)
-	_center_trump_dialog.call_deferred()
+	var note := _label("سرس: آس بزرگ‌تر  •  نرس: ۲ بزرگ‌تر",14)
+	note.autowrap_mode = TextServer.AUTOWRAP_OFF
+	trump_dialog.add_child(note)
+	note.position = Vector2(8,165)
+	note.size = Vector2(334,28)
+	_center_trump_dialog()
 
 func _center_trump_dialog() -> void:
 	if is_instance_valid(trump_dialog):
-		trump_dialog.position = (size-trump_dialog.size)*0.5
+		var bounds := get_viewport_rect().size
+		trump_dialog.size = Vector2(350,204)
+		trump_dialog.position = (bounds-trump_dialog.size)*0.5
 
 func _choose_contract(mode: int) -> void:
-	if game.phase != "choose_trump" or game.hakim != 0 or busy or trump_choice_pending:
+	if game.phase != "choose_trump" or game.hakim != 0 or busy or trump_choice_pending or ace_drawing:
 		return
 	trump_choice_pending = true
 	if is_instance_valid(trump_dialog):
@@ -760,6 +785,11 @@ func _refresh() -> void:
 	_empty(actions)
 	_empty(cards)
 	_sync_trump_dialog()
+	if ace_drawing:
+		status_label.text = "آس‌کشی — اولین آس، حاکم" if ace_visible < ace_sequence.size() else "حاکم: "+_seat_name(game.hakim)
+		hand_scroll.custom_minimum_size.y = 56
+		cards.custom_minimum_size.y = 56
+		return
 	if game.phase == "choose_trump":
 		status_label.text = "انتخاب حکم: " + _seat_name(game.hakim)
 	elif game.phase == "play":
@@ -837,6 +867,67 @@ func _refresh() -> void:
 		end_ad_attempted = true
 		_request_end_ad.call_deferred()
 
+func _begin_ace_draw(sequence: Array, elapsed: float = 0.0) -> void:
+	ace_sequence = sequence.duplicate(true)
+	ace_drawing = not ace_sequence.is_empty()
+	ace_started = Time.get_ticks_msec()/1000.0-maxf(0.0,elapsed)
+	ace_visible = mini(ace_sequence.size(),floori(maxf(0.0,elapsed)/Motion.ACE_STEP)+1) if ace_drawing else 0
+
+func _draw_ace_cards(positions: Array, card_size: Vector2, dimensions: Vector2) -> void:
+	var latest: Dictionary = {}
+	for i in range(ace_visible):
+		var entry: Array = ace_sequence[i]
+		latest[int(entry[0])] = int(entry[1])
+	for seat in latest.keys():
+		var id: int = latest[seat]
+		var face := Appearance.make_card(id,profile.face_pack,profile.back_index,card_size,false,false,profile.face_alternate)
+		face.set_meta("ace_draw_face",true)
+		_position(face,positions[int(seat)],card_size)
+		if ace_visible > 0 and int(ace_sequence[ace_visible-1][1]) == id:
+			var dest: Vector2 = positions[int(seat)]*dimensions-card_size*0.5
+			face.position = dimensions*0.5-card_size*0.5
+			var tween := face.create_tween()
+			tween.tween_property(face,"position",dest,Motion.ACE_STEP*0.8).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		if Rules.rank_of(id) == 12:
+			var edge := Panel.new()
+			edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var style := Appearance.style(Color.TRANSPARENT,Color("#ffe27d"),7,3)
+			style.shadow_size = 5
+			style.shadow_color = Color("#ffd55f99")
+			edge.add_theme_stylebox_override("panel",style)
+			face.clip_contents = false
+			face.add_child(edge)
+			edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func _tick_ace_draw() -> void:
+	if not ace_drawing or current_screen != "game":
+		return
+	var elapsed := Time.get_ticks_msec()/1000.0-ace_started
+	var shown := mini(ace_sequence.size(),floori(elapsed/Motion.ACE_STEP)+1)
+	if shown != ace_visible:
+		ace_visible = shown
+		_play_sound("contact1")
+		_draw_board()
+		status_label.text = "حاکم: "+_seat_name(game.hakim) if ace_visible == ace_sequence.size() else "آس‌کشی — اولین آس، حاکم"
+	if not lan_mode and elapsed >= Motion.ace_duration(ace_sequence.size()):
+		ace_drawing = false
+		ace_sequence = []
+		deal_pending = true
+		_play_sound("shuffle")
+		_refresh()
+		_advance()
+
+func _show_cut_effect(seat: int, kind: int) -> void:
+	if current_screen != "game" or not is_instance_valid(board):
+		return
+	for node in board.get_children():
+		if node is Control and int(node.get_meta("played_seat",-1)) == seat:
+			var burst := CutBurst.new()
+			burst.overcut = kind == 2
+			add_child(burst)
+			burst.position = node.get_global_rect().get_center()-global_position
+			return
+
 func _request_end_ad() -> void:
 	if current_screen == "game" and game.phase == "match_over":
 		ads.begin_interstitial()
@@ -852,6 +943,8 @@ func _on_trump(s: int) -> void:
 		_advance()
 
 func _apply_card(seat: int, card: int) -> bool:
+	var cut := Rules.cut_event(game.trick,card,game.trump)
+	var broken := Rules.winning_seat(game.trick,game.trump) if cut > 0 else -1
 	var old_phase := game.phase
 	var old_hakim := game.hakim
 	var old_history := game.history.size()
@@ -859,6 +952,8 @@ func _apply_card(seat: int, card: int) -> bool:
 		return false
 	animated_card = card
 	_start_flight(card)
+	if cut > 0:
+		_show_cut_effect.call_deferred(broken,cut)
 	if game.history.size() > old_history:
 		_begin_collection(game.history.back())
 	_play_sound("contact1" if (game.history.size()+game.trick.size())%2 == 0 else "contact2")
@@ -879,7 +974,7 @@ func _apply_card(seat: int, card: int) -> bool:
 	return true
 
 func _on_card(card: int) -> void:
-	if _collection_locked() or busy or not game.legal_cards(0).has(card):
+	if ace_drawing or _collection_locked() or busy or not game.legal_cards(0).has(card):
 		return
 	_capture_hand_origin(card)
 	if lan_mode:
@@ -910,7 +1005,7 @@ func _on_next() -> void:
 		_advance()
 
 func _advance() -> void:
-	if busy or current_screen != "game":
+	if ace_drawing or busy or current_screen != "game":
 		return
 	var token := generation
 	busy = true
@@ -1106,6 +1201,14 @@ func _lan_changed() -> void:
 		lan_humans = data["humans"].duplicate()
 		lan_revision = rev
 		lan_collect_locked = bool(data.get("collecting",false))
+		var draw_active := bool(data.get("drawing",false))
+		if draw_active and not ace_drawing:
+			var seq: Array = data.get("ace_draw",[])
+			_begin_ace_draw(seq,Motion.ace_duration(seq.size())-float(data.get("draw_remaining",0.0)))
+		elif not draw_active and ace_drawing:
+			ace_drawing = false
+			ace_sequence = []
+			deal_pending = true
 		if was_game and game.history.size() > old_history and lan_collect_locked:
 			_begin_collection(game.history.back())
 		elif game.history.is_empty() and (old_history > 0 or not was_game):
@@ -1116,6 +1219,10 @@ func _lan_changed() -> void:
 		if was_game and not new_seen.is_empty() and new_seen != old_seen:
 			animated_card = int(new_seen.back()[1])
 			_start_flight(animated_card)
+			var previous: Array = new_seen.slice(0,new_seen.size()-1)
+			var cut := Rules.cut_event(previous,animated_card,game.trump)
+			if cut > 0:
+				_show_cut_effect.call_deferred(Rules.winning_seat(previous,game.trump),cut)
 			_play_sound("contact1")
 		if was_game:
 			_refresh()
@@ -1125,6 +1232,7 @@ func _lan_changed() -> void:
 	_show_lan()
 
 func _process(delta: float) -> void:
+	_tick_ace_draw()
 	if not collect_cards.is_empty():
 		if current_screen != "game":
 			_reset_collection()

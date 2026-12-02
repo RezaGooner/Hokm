@@ -16,3 +16,9 @@ static func collect_duration(speed: int) -> float:
 
 const LAN_COLLECTION = 1.95
 const LAN_HOLD = 2.15
+
+const ACE_STEP: float = 0.22
+const ACE_PAUSE: float = 0.95
+
+static func ace_duration(count: int) -> float:
+	return count*ACE_STEP+ACE_PAUSE

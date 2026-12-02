@@ -22,10 +22,18 @@ func _initialize() -> void:
 	check(Appearance.face_path(12,0).ends_with("/s01.webp"), "Ace image mapping")
 	check(Appearance.face_path(11,5).ends_with("/s13.webp"), "King image mapping")
 	check(Appearance.back_path(11).ends_with("pack4_04.webp"), "Independent back mapping")
+	check(Rules.cut_event([[0,0]],13,1)==1,"First successful cut")
+	check(Rules.cut_event([[0,0],[1,14]],15,1)==2,"Higher trump overcuts")
+	check(Rules.cut_event([[0,0],[1,14]],13,1)==0,"Lower trump does not overcut")
+	check(Rules.cut_event([[0,13]],14,1)==0,"Trump-led trick is not cut")
+	check(Rules.cut_event([[0,0]],13,Rules.SARAS)==0,"No cut in Saras")
 	var ai := AI.new()
 	for seed_value in range(100):
 		var game := Rules.new()
 		game.start_match(seed_value)
+		check(not game.ace_draw.is_empty() and Rules.rank_of(game.ace_draw.back()[1])==12 and game.ace_draw.back()[0]==game.hakim,"Actual first ace determines hakim")
+		for i in range(game.ace_draw.size()-1):
+			check(Rules.rank_of(game.ace_draw[i][1])!=12 and game.ace_draw[i+1][0]==(game.ace_draw[i][0]+1)%4,"Sequential ace draw stops at first ace")
 		check(game.hands[game.hakim].size() == 5, "Hakim receives five first")
 		check(not game.choose_trump((game.hakim + 1) % 4, 0), "Non-hakim cannot select")
 		check(not game.choose_trump(game.hakim,6),"Reject invalid contract")

@@ -49,6 +49,12 @@ func _run() -> void:
 		check(v["hand"]==host.game.hands[p],"Only recipient hand received")
 		check(not v.has("hands") and not v.has("deck") and not v.has("tokens") and not v.has("rng"),"No hidden state fields")
 		check(v["hakim"]==posmod(host.game.hakim-p,4),"Local seat rotation")
+	check(host.view.get("drawing",false),"Host publishes ace draw")
+	check(not host._apply(host.game.hakim,"trump",0,host.revision),"No selection during ace animation")
+	for p in range(4):
+		var player = [host,a,b,c][p]
+		check(player.view["ace_draw"].back()[0] == player.view["hakim"],"Public draw winner rotates per recipient")
+	check(await wait_until(func(): return not host.view.get("drawing",true) and not a.view.get("drawing",true) and not b.view.get("drawing",true) and not c.view.get("drawing",true),16.0),"Ace draw unlock synchronized")
 	var actor: int = host.game.hakim
 	var players := [host,a,b,c]
 	var rev := host.revision

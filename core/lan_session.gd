@@ -6,7 +6,7 @@ const Motion = preload("res://ui/card_motion.gd")
 const AI = preload("res://core/hokm_ai.gd")
 const PORT = 37821
 const DISCOVERY_PORT = 37822
-const PROTOCOL = 2
+const PROTOCOL = 3
 var peer: ENetMultiplayerPeer
 var mode: String = "idle"
 var status: String = ""
@@ -39,6 +39,7 @@ var sent_hello: bool = false
 var connect_deadline: float = 0.0
 var bot_elapsed: float = 0.0
 var collect_until: float = 0.0
+var draw_until: float = 0.0
 var auto_reconnect: bool = true
 var reconnect_left: int = 0
 var retry_at: float = 0.0
@@ -107,6 +108,11 @@ func _process(delta: float) -> void:
 			if _now()-float(last_seen[id]) > 6.0:
 				_peer_disconnected(int(id))
 				peer.disconnect_peer(int(id),true)
+		if draw_until > 0.0:
+			if _now() < draw_until:
+				return
+			draw_until = 0.0
+			_publish()
 		if collect_until > 0.0:
 			if _now() < collect_until:
 				return
@@ -210,6 +216,7 @@ func stop(clear_identity: bool = true) -> void:
 	sent_hello = false
 	bot_elapsed = 0.0
 	collect_until = 0.0
+	draw_until = 0.0
 	if clear_identity:
 		reconnect_left = 0
 		previously_joined = false
@@ -355,6 +362,7 @@ func start_match() -> bool:
 	game.kot_points = kot
 	game.hakim_kot_points = hakim_kot
 	game.start_match()
+	draw_until = _now()+Motion.ace_duration(game.ace_draw.size())
 	started = true
 	bot_elapsed = 0.0
 	_publish()
@@ -367,6 +375,7 @@ func next_round() -> bool:
 		game.start_round()
 	elif game.phase == "match_over":
 		game.start_match()
+		draw_until = _now()+Motion.ace_duration(game.ace_draw.size())
 	else:
 		return false
 	bot_elapsed = 0.0
@@ -374,7 +383,7 @@ func next_round() -> bool:
 	return true
 
 func request(action: String, value: int) -> bool:
-	if not started or local_seat < 0 or bool(view.get("collecting",false)):
+	if not started or local_seat < 0 or (bool(view.get("collecting",false)) or bool(view.get("drawing",false))):
 		return false
 	if mode == "host":
 		return _apply(0,action,value,revision)
@@ -384,7 +393,7 @@ func request(action: String, value: int) -> bool:
 	return false
 
 func _apply(seat: int, action: String, value: int, seq: int) -> bool:
-	if not started or game == null or seq != revision or seat not in range(4) or collect_until > 0.0:
+	if not started or game == null or seq != revision or seat not in range(4) or collect_until > 0.0 or draw_until > 0.0:
 		return false
 	var ok := false
 	var old_history: int = game.history.size()
@@ -427,7 +436,7 @@ func _snapshot(seat: int) -> Dictionary:
 	for group in game.history:
 		history.append(_rotate_group(group,seat))
 	var team := seat%2
-	return {"revision":revision,"collecting":collect_until > 0.0,"hand":game.hands[seat].duplicate(),"counts":counts,"names":local_names,"humans":humans,"trick":_rotate_group(game.trick,seat),"history":history,"tricks":[game.tricks[team],game.tricks[1-team]],"scores":[game.scores[team],game.scores[1-team]],"hakim":posmod(game.hakim-seat,4),"turn":posmod(game.turn-seat,4),"trump":game.trump,"phase":game.phase,"target":game.target,"kot":game.kot_points,"hakim_kot":game.hakim_kot_points}
+	return {"revision":revision,"drawing":draw_until > 0.0,"draw_remaining":maxf(0.0,draw_until-_now()),"ace_draw":_rotate_group(game.ace_draw,seat) if draw_until > 0.0 else [],"collecting":collect_until > 0.0,"hand":game.hands[seat].duplicate(),"counts":counts,"names":local_names,"humans":humans,"trick":_rotate_group(game.trick,seat),"history":history,"tricks":[game.tricks[team],game.tricks[1-team]],"scores":[game.scores[team],game.scores[1-team]],"hakim":posmod(game.hakim-seat,4),"turn":posmod(game.turn-seat,4),"trump":game.trump,"phase":game.phase,"target":game.target,"kot":game.kot_points,"hakim_kot":game.hakim_kot_points}
 
 func _rotate_group(group: Array, seat: int) -> Array:
 	var result: Array = []

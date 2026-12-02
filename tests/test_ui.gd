@@ -92,6 +92,23 @@ func _run() -> void:
 	await process_frame
 	check(main.current_screen == "game", "Table loads")
 	check(main.game.hands.size() == 4, "Four seats")
+	check(main.ace_drawing and main.ace_sequence.size() > 0,"Actual ace draw animation active")
+	check(main.ace_sequence.back()[0] == main.game.hakim,"Ace animation winner equals rules hakim")
+	main.ace_drawing = false
+	main.game.hakim = 0
+	main.game.turn = 0
+	main._refresh()
+	for dims in [Vector2i(640,1280),Vector2i(960,480)]:
+		root.size = dims
+		await process_frame
+		await process_frame
+		check(is_instance_valid(main.trump_dialog),"Hakim chooser visible")
+		check(main.trump_dialog.size == Vector2(350,204),"Chooser bounded in both orientations")
+		for mode in range(6):
+			var choice = main.trump_dialog.get_node("Contract%d" % mode)
+			check(choice.size.x <= 110 and choice.size.y <= 55,"Contract button bounded")
+	root.size = Vector2i(640,480)
+	await process_frame
 	var old_tricks: Array = main.game.tricks.duplicate()
 	main.game.tricks = [3,2]
 	main._draw_board()

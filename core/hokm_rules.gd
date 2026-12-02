@@ -21,6 +21,7 @@ var phase: String = "idle"
 var last_winner: int = -1
 var round_points: int = 0
 var deck: Array = []
+var ace_draw: Array = []
 var rng := RandomNumberGenerator.new()
 
 static func suit(card: int) -> int:
@@ -38,11 +39,13 @@ func start_match(seed_value: int = -1) -> void:
 	else:
 		rng.seed = seed_value
 	scores = [0, 0]
+	ace_draw = []
 	var draw_pile: Array = range(52)
 	var seat := rng.randi_range(0, 3)
 	while not draw_pile.is_empty():
 		var idx := rng.randi_range(0, draw_pile.size() - 1)
 		var card := int(draw_pile.pop_at(idx))
+		ace_draw.append([seat,card])
 		if rank_of(card) == 12:
 			hakim = seat
 			break
@@ -122,6 +125,22 @@ static func winning_seat(played: Array, trump_suit: int) -> int:
 			best_value = value
 			winner = int(entry[0])
 	return winner
+
+# Returns 1 for the first successful cut, 2 for a higher trump over a cut.
+# A trump-led trick and both no-trump contracts never trigger the effect.
+static func cut_event(played: Array, card: int, contract: int) -> int:
+	if played.is_empty() or contract not in range(4) or suit(card) != contract:
+		return 0
+	if suit(int(played[0][1])) == contract:
+		return 0
+	var best_trump := -1
+	for entry in played:
+		var old := int(entry[1])
+		if suit(old) == contract:
+			best_trump = maxi(best_trump,rank_of(old))
+	if best_trump < 0:
+		return 1
+	return 2 if rank_of(card) > best_trump else 0
 
 func play_card(seat: int, card: int) -> bool:
 	if seat != turn or not legal_cards(seat).has(card):
