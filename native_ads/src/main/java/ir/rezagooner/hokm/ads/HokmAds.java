@@ -22,6 +22,7 @@ import ir.tapsell.plus.model.TapsellPlusErrorModel;
 
 public final class HokmAds extends GodotPlugin {
     private static final String BANNER = "6b1007fed33dfd62f9d6855d";
+    private static final String INTERSTITIAL = "6b10293e27124e4eb3a34512";
     private static final String REWARDED = "6b10082891317a50da2108cc";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile String init = "idle";
@@ -31,6 +32,8 @@ public final class HokmAds extends GodotPlugin {
     private String bannerId;
     private int bannerEpoch = 0;
     private int rewardEpoch = 0;
+    private int interstitialEpoch = 0;
+    private volatile String interstitialResult = "idle";
     private boolean rewarded = false;
     private boolean wanted = false;
     public HokmAds(Godot godot) { super(godot); }
@@ -156,6 +159,67 @@ public final class HokmAds extends GodotPlugin {
                 });
                 ui.postDelayed(() -> { if (epoch == rewardEpoch && result.equals("loading")) result = "unavailable"; },20000);
             } catch(Exception e) { result = "unavailable"; }
+        });
+    }
+    @UsedByGodot public String interstitialState() { return interstitialResult; }
+
+    @UsedByGodot public synchronized void showInterstitial() {
+        if (interstitialResult.equals("loading") || interstitialResult.equals("showing")) return;
+        interstitialResult = "loading";
+        ui.post(() -> {
+            final int epoch = ++interstitialEpoch;
+            Activity a = getActivity();
+            if (a == null || !init.equals("ready") || result.equals("loading") || result.equals("showing")) {
+                interstitialResult = "unavailable";
+                return;
+            }
+            try {
+                TapsellPlus.requestInterstitialAd(a, INTERSTITIAL, new AdRequestCallback() {
+                    @Override public void response(TapsellPlusAdModel model) {
+                        ui.post(() -> {
+                            if (epoch != interstitialEpoch || !interstitialResult.equals("loading")) return;
+                            interstitialResult = "showing";
+                            try {
+                                TapsellPlus.showInterstitialAd(a, model.getResponseId(), new AdShowListener() {
+                                    @Override public void onClosed(TapsellPlusAdModel ad) {
+                                        ui.post(() -> {
+                                            if (epoch == interstitialEpoch && interstitialResult.equals("showing"))
+                                                interstitialResult = "closed";
+                                        });
+                                    }
+                                    @Override public void onError(TapsellPlusErrorModel error) {
+                                        ui.post(() -> {
+                                            if (epoch == interstitialEpoch) interstitialResult = "unavailable";
+                                        });
+                                    }
+                                });
+                                ui.postDelayed(() -> {
+                                    if (epoch == interstitialEpoch && interstitialResult.equals("showing"))
+                                        interstitialResult = "unavailable";
+                                }, 120000);
+                            } catch (Exception e) { interstitialResult = "unavailable"; }
+                        });
+                    }
+                    @Override public void error(@NonNull String message) {
+                        ui.post(() -> {
+                            if (epoch == interstitialEpoch && interstitialResult.equals("loading"))
+                                interstitialResult = "unavailable";
+                        });
+                    }
+                });
+                ui.postDelayed(() -> {
+                    if (epoch == interstitialEpoch && interstitialResult.equals("loading"))
+                        interstitialResult = "unavailable";
+                }, 18000);
+            } catch (Exception e) { interstitialResult = "unavailable"; }
+        });
+    }
+    @UsedByGodot public void cancelInterstitialRequest() {
+        ui.post(() -> {
+            if (interstitialResult.equals("loading")) {
+                ++interstitialEpoch;
+                interstitialResult = "unavailable";
+            }
         });
     }
 }

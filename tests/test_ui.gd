@@ -61,6 +61,20 @@ func _run() -> void:
 	await process_frame
 	check(main.current_screen == "game", "Table loads")
 	check(main.game.hands.size() == 4, "Four seats")
+	var old_tricks: Array = main.game.tricks.duplicate()
+	main.game.tricks = [3,2]
+	main._draw_board()
+	var own = main.board.get_node("WonTricksLocal")
+	var rival = main.board.get_node("WonTricksOpponent")
+	check(own.get_meta("seat") == 0 and rival.get_meta("seat") == 3,"Local trick stack seat mapping")
+	check(own.get_meta("count") == 3 and rival.get_meta("count") == 2,"Trick stack counts")
+	check(own.get_child_count() == 4 and rival.get_child_count() == 3,"One concealed marker per trick plus count label")
+	for group in [own,rival]:
+		for child in group.get_children():
+			if child is Button:
+				check(child.has_meta("won_marker") and child.disabled and child.tooltip_text.is_empty(),"Concealed count marker")
+	main.game.tricks = old_tricks
+	main._draw_board()
 	for dims in [Vector2i(640,1280),Vector2i(960,480),Vector2i(640,480)]:
 		root.size = dims
 		await process_frame

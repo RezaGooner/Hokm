@@ -38,6 +38,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: hokm-ci-debug-keystore-v1
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -46,8 +50,8 @@ jobs:
         run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.1'
       - name: Compile real Tapsell Plus Android library
         env:
-          TAPSELL_APP_KEY: ${{ inputs.enable_ads && secrets.TAPSELL_APP_KEY || '' }}
-          ENABLE_ADS: ${{ inputs.enable_ads || false }}
+          TAPSELL_APP_KEY: ${{ (inputs.enable_ads || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && secrets.TAPSELL_APP_KEY || '' }}
+          ENABLE_ADS: ${{ inputs.enable_ads || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         shell: bash
         run: |
           set -euo pipefail

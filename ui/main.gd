@@ -44,6 +44,7 @@ var lan_ip: String = ""
 var lan_seat: int = -1
 var lan_team_random: bool = true
 var font_family_used: String = ""
+var end_ad_attempted: bool = false
 var menu_content: VBoxContainer
 var menu_scroll: ScrollContainer
 var menu_holder: CenterContainer
@@ -213,7 +214,7 @@ func _show_menu() -> void:
 	_menu_button(col,"آمار بازی",_show_stats)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۷٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۸٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -368,6 +369,7 @@ func _show_stats() -> void:
 	_menu_button(root,"بازگشت",_show_menu)
 
 func _start_match() -> void:
+	end_ad_attempted = false
 	generation += 1
 	busy = false
 	difficulty = profile.difficulty
@@ -384,6 +386,7 @@ func _start_match() -> void:
 	_advance()
 
 func _resume() -> void:
+	end_ad_attempted = false
 	var restored = Profile.restore(profile.saved)
 	if restored == null:
 		profile.saved = {}
@@ -442,6 +445,7 @@ func _show_game() -> void:
 	_refresh()
 
 func _leave_game() -> void:
+	ads.cancel_interstitial()
 	if lan_mode:
 		_exit_lan()
 		return
@@ -544,6 +548,7 @@ func _draw_board() -> void:
 	if shown.is_empty():
 		var label := _label("میز حکم",16)
 		_position(label,Vector2(0.5,0.5),Vector2(130,24))
+	_draw_won_stacks(origins,panel_size,Vector2(width,height),portrait)
 
 func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
@@ -602,6 +607,13 @@ func _refresh() -> void:
 			var animation := button.create_tween()
 			animation.tween_property(button,"modulate:a",alpha,0.15).set_delay(minf(0.3,cards.get_child_count()*0.02))
 	deal_pending = false
+	if game.phase == "match_over" and not end_ad_attempted:
+		end_ad_attempted = true
+		_request_end_ad.call_deferred()
+
+func _request_end_ad() -> void:
+	if current_screen == "game" and game.phase == "match_over":
+		ads.begin_interstitial()
 
 func _on_trump(s: int) -> void:
 	if lan_mode:
@@ -644,6 +656,8 @@ func _on_card(card: int) -> void:
 		_advance()
 
 func _on_next() -> void:
+	if game.phase == "match_over":
+		ads.cancel_interstitial()
 	if lan_mode:
 		if game.phase == "match_over":
 			_exit_lan()
@@ -727,6 +741,7 @@ func _seat_name(seat: int) -> String:
 	return str(NAMES[seat])
 
 func _enter_lan() -> void:
+	end_ad_attempted = false
 	generation += 1
 	busy = false
 	lan_mode = true
@@ -736,6 +751,7 @@ func _enter_lan() -> void:
 	_show_lan()
 
 func _exit_lan() -> void:
+	ads.cancel_interstitial()
 	gate_action = Callable()
 	_close_gate_dialog()
 	lan_mode = false
@@ -936,3 +952,48 @@ func _gate_finished(allowed: bool, result: String) -> void:
 func _open_store() -> void:
 	var url := "https://myket.ir/app/ir.rezagooner.hokm" if Store.STORE == "myket" else "https://cafebazaar.ir/app/ir.rezagooner.hokm"
 	OS.shell_open(url)
+
+# Each marker represents exactly one completed trick, not a real card.
+# Both offline rules and LAN snapshots use the local player's team at index zero.
+static func stack_seat(team: int) -> int:
+	return 0 if team == 0 else 3
+
+func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, portrait: bool) -> void:
+	var w := dimensions.x
+	var h := dimensions.y
+	var marker_w := clampf(w*0.042,20.0,30.0)
+	var marker_h := marker_w*1.35
+	var gap := marker_w*0.38
+	for team in range(2):
+		var count := clampi(int(game.tricks[team]),0,7)
+		var seat := stack_seat(team)
+		var center: Vector2 = origins[seat]*dimensions
+		var stack_width := marker_w+maxi(0,count-1)*gap+25.0
+		var pos := center
+		if seat == 0:
+			pos.x -= panel_size.x*0.5+stack_width*0.5+8.0
+		else:
+			pos.y += panel_size.y*0.5+marker_h*0.5+10.0
+		pos.x = clampf(pos.x,stack_width*0.5+4.0,maxf(stack_width*0.5+4.0,w-stack_width*0.5-4.0))
+		pos.y = clampf(pos.y,marker_h*0.5+4.0,maxf(marker_h*0.5+4.0,h-marker_h*0.5-4.0))
+		var group := Control.new()
+		group.name = "WonTricksLocal" if team == 0 else "WonTricksOpponent"
+		group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		group.set_meta("seat",seat)
+		group.set_meta("count",count)
+		_position(group,pos/dimensions,Vector2(stack_width,marker_h+2.0))
+		for i in range(count):
+			var back := Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(marker_w,marker_h),false,true)
+			back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			back.tooltip_text = ""
+			back.set_meta("won_marker",true)
+			group.add_child(back)
+			back.position = Vector2(i*gap,0)
+			back.size = Vector2(marker_w,marker_h)
+		var label := _label(str(count),15)
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.position = Vector2(stack_width-23.0,0)
+		label.size = Vector2(23.0,marker_h)
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		group.add_child(label)
