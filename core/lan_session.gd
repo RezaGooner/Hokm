@@ -223,7 +223,7 @@ func _client_lost(message: String, retry: bool = true) -> void:
 	local_seat = -1
 	status = message
 	if retry and auto_reconnect and previously_joined and reconnect_left > 0:
-		retry_at = _now()+2.0
+		retry_at = _now()+6.5
 		status += " — تلاش خودکار برای اتصال مجدد"
 	else:
 		reconnect_left = 0
@@ -343,7 +343,8 @@ func _client_message(data: Dictionary) -> void:
 					status = ""
 					changed.emit()
 		"error":
-			_client_lost(str(data.get("message","خطای اتصال")),false)
+			var reason := str(data.get("message","خطای اتصال"))
+			_client_lost(reason,reason == "این جایگاه هنوز متصل است." and previously_joined)
 
 func start_match() -> bool:
 	if mode != "host" or started:

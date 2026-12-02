@@ -25,6 +25,11 @@ func _run() -> void:
 	main._show_menu()
 	await process_frame
 	check(main.current_screen == "menu", "Menu loads")
+	main._show_tutorial()
+	await process_frame
+	check(main.current_screen == "tutorial","Tutorial loads")
+	main._show_menu()
+	await process_frame
 	for i in range(5):
 		main.profile.theme_index = i
 		main.profile.face_pack = i

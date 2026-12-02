@@ -602,7 +602,7 @@ func _refresh() -> void:
 		else:
 			status_label.text += " — منتظر میزبان"
 	if _collection_locked():
-		status_label.text = "دست برنده شد — جمع کردن کارت‌ها"
+		status_label.text = ("دور برای تیم شما" if collect_team == 0 else "دور برای تیم حریف" if collect_team == 1 else "دور پایان یافت") + " — جمع کردن کارت‌ها"
 		for child in actions.get_children():
 			if child is Button:
 				child.disabled = true

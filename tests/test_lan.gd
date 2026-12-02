@@ -60,11 +60,22 @@ func _run() -> void:
 	if not dealt:
 		quit(1)
 		return
-	var before: int = host.revision
+	for i in range(4):
+		var before: int = host.revision
+		actor = host.game.turn
+		var card: int = host.game.legal_cards(actor)[0]
+		players[actor].request("card",card)
+		var accepted: bool = await wait_until(func(): return host.revision>before and a.view.get("revision")==host.revision and b.view.get("revision")==host.revision and c.view.get("revision")==host.revision)
+		check(accepted,"Network card accepted and synchronized")
+		if not accepted:
+			quit(1)
+			return
+	check(host.game.history.size()==1,"Exactly one trick finished")
+	check(host.view.get("collecting",false) and a.view.get("collecting",false) and b.view.get("collecting",false) and c.view.get("collecting",false),"All peers receive collection lock")
 	actor = host.game.turn
-	var card: int = host.game.legal_cards(actor)[0]
-	players[actor].request("card",card)
-	check(await wait_until(func(): return host.revision>before),"Network card accepted")
+	check(not host._apply(actor,"card",int(host.game.legal_cards(actor)[0]),host.revision),"Host rejects next move during collection")
+	check(await wait_until(func(): return not host.view.get("collecting",true) and not a.view.get("collecting",true) and not b.view.get("collecting",true) and not c.view.get("collecting",true)),"Collection unlock synchronized")
+	check(host.game.trick.is_empty(),"New trick starts with empty table")
 	var prior_token: String = a.token
 	a.stop(false)
 	check(await wait_until(func(): return host.seats[1]==0,9.0),"Disconnected client replaced by bot")
@@ -72,6 +83,8 @@ func _run() -> void:
 	check(a.reconnect()==OK,"Reconnect request")
 	check(await wait_until(func(): return a.local_seat==1 and a.started),"Reserved seat restored")
 	check(a.view.get("hand",[])==host.game.hands[1],"Reconnected private hand")
+	a._client_lost("Simulated network loss")
+	check(await wait_until(func(): return a.local_seat==1 and a.started,16.0),"Automatic reconnect restores seat")
 	for node in [host,a,b,c]:
 		node.stop()
 		node.queue_free()
