@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Motion = preload("res://ui/card_motion.gd")
+const CardArt = preload("res://ui/appearance.gd")
 var failures: int = 0
 
 func check(ok: bool, message: String) -> void:
@@ -12,6 +13,17 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	if ResourceLoader.exists(CardArt.face_path(12,0)):
+		for pack in range(6):
+			for id in range(52):
+				check(CardArt.texture_at(CardArt.face_path(id,pack)) != null,"Original face imports")
+		for i in range(12):
+			check(CardArt.texture_at(CardArt.back_path(i)) != null,"Original back imports")
+		check(CardArt.face_path(12,4,true).contains("/alternates/"),"Pack five alternate ace")
+		check(CardArt.face_path(0,4,true) == CardArt.face_path(0,4,false),"Normal card unchanged by alternate option")
+		var sample := CardArt.make_card(12,4,0,Vector2(70,98),false,false,true)
+		check(sample.has_meta("original_card_art"),"Original image used in card control")
+		sample.free()
 	check(is_equal_approx(Motion.glide(0.0),0.0) and is_equal_approx(Motion.glide(1.0),1.0),"Animation endpoints")
 	check(Motion.arc(Vector2.ZERO,Vector2(100,50),0.0,12.0).is_equal_approx(Vector2.ZERO),"Flight starts at origin")
 	check(Motion.arc(Vector2.ZERO,Vector2(100,50),1.0,12.0).is_equal_approx(Vector2(100,50)),"Flight ends at destination")

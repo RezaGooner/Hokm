@@ -229,7 +229,7 @@ func _show_menu() -> void:
 	_menu_button(col,"آموزش و قوانین حکم",_show_tutorial)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۱۰٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۱۱٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -281,6 +281,8 @@ func _show_settings() -> void:
 		var exists := ResourceLoader.exists(Appearance.face_path(12,i))
 		faces.append("پک %d%s" % [i+1, "" if exists else " (طرح موقت)"])
 	_select(col,"روی کارت",faces,profile.face_pack,func(i): profile.face_pack = i; profile.write_profile(); _preview.call_deferred())
+	if profile.face_pack == 4:
+		_select(col,"طرح کارت‌های ویژه پک پنجم",["اصلی","جایگزین"],1 if profile.face_alternate else 0,func(i): profile.face_alternate = i == 1; profile.write_profile(); _preview.call_deferred())
 	var backs: Array = []
 	for i in range(12):
 		backs.append("پشت کارت %d%s" % [i+1,"" if ResourceLoader.exists(Appearance.back_path(i)) else " (طرح موقت)"])
@@ -288,7 +290,7 @@ func _show_settings() -> void:
 	var previews := HBoxContainer.new()
 	previews.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.add_child(previews)
-	previews.add_child(Appearance.make_card(12,profile.face_pack,profile.back_index,Vector2(62,88)))
+	previews.add_child(Appearance.make_card(12,profile.face_pack,profile.back_index,Vector2(62,88),false,false,profile.face_alternate))
 	previews.add_child(Appearance.make_card(25,profile.face_pack,profile.back_index,Vector2(62,88)))
 	previews.add_child(Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(62,88),false,true))
 	_section(col,"صدا و سرعت")
@@ -551,7 +553,7 @@ func _draw_board() -> void:
 			positions.append(Vector2(0.5+(i-1.5)*(card_size.x+6.0)/width,0.5))
 	for entry in shown:
 		var seat := int(entry[0])
-		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size)
+		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size,false,false,profile.face_alternate)
 		_position(card,positions[seat],card_size)
 		card.set_meta("table_face",true)
 		var anchor: Vector2 = positions[seat]
@@ -627,7 +629,7 @@ func _refresh() -> void:
 	for c in game.hands[0]:
 		var card := int(c)
 		var enabled := not busy and not _collection_locked() and legal.has(card)
-		var button := Appearance.make_card(card,profile.face_pack,profile.back_index,Vector2(cw,ch),enabled)
+		var button := Appearance.make_card(card,profile.face_pack,profile.back_index,Vector2(cw,ch),enabled,false,profile.face_alternate)
 		if game.phase == "play" and game.turn == 0 and not legal.has(card):
 			button.modulate = Color(0.69,0.69,0.69,0.92)
 		cards.add_child(button)

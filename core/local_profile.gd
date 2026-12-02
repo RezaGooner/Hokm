@@ -4,6 +4,7 @@ const Rules = preload("res://core/hokm_rules.gd")
 const PATH = "user://hokm_profile_v2.cfg"
 var theme_index: int = 0
 var face_pack: int = 0
+var face_alternate: bool = false
 var back_index: int = 0
 var difficulty: int = 1
 var speed: int = 1
@@ -24,6 +25,7 @@ func load_profile() -> void:
 		return
 	theme_index = clampi(int(cfg.get_value("settings", "theme", 0)),0,4)
 	face_pack = clampi(int(cfg.get_value("settings", "face", 0)),0,5)
+	face_alternate = bool(cfg.get_value("settings","face_alternate",false))
 	back_index = clampi(int(cfg.get_value("settings", "back", 0)),0,11)
 	difficulty = clampi(int(cfg.get_value("settings","difficulty",1)),0,3)
 	speed = clampi(int(cfg.get_value("settings","speed",1)),0,2)
@@ -41,7 +43,7 @@ func load_profile() -> void:
 
 func write_profile() -> Error:
 	var cfg := ConfigFile.new()
-	for pair in [["theme",theme_index],["face",face_pack],["back",back_index],["difficulty",difficulty],["speed",speed],["sound",sound],["target",target],["kot",kot],["hakim_kot",hakim_kot]]:
+	for pair in [["theme",theme_index],["face",face_pack],["face_alternate",face_alternate],["back",back_index],["difficulty",difficulty],["speed",speed],["sound",sound],["target",target],["kot",kot],["hakim_kot",hakim_kot]]:
 		cfg.set_value("settings",pair[0],pair[1])
 	for pair in [["wins",wins],["losses",losses],["rounds",rounds],["kots",kots],["hakim_kots",hakim_kots]]:
 		cfg.set_value("stats",pair[0],pair[1])

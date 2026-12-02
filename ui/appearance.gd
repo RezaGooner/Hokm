@@ -36,15 +36,19 @@ static func texture_at(path: String) -> Texture2D:
 		return load(path) as Texture2D
 	return null
 
-static func face_path(card: int, pack: int) -> String:
+static func face_path(card: int, pack: int, alternate: bool = false) -> String:
 	var letter: String = ["s", "h", "d", "c"][Rules.suit(card)]
 	var number := 1 if Rules.rank_of(card) == 12 else Rules.rank_of(card) + 2
+	if pack == 4 and alternate:
+		var variant := "res://assets/cards/alternates/pack5/%s%02d.webp" % [letter,number]
+		if ResourceLoader.exists(variant):
+			return variant
 	return "res://assets/cards/pack%d/%s%02d.webp" % [pack + 1, letter, number]
 
 static func back_path(index: int) -> String:
 	return "res://assets/cards/backs/%s.webp" % BACK_IDS[clampi(index, 0, 11)]
 
-static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabled: bool = false, concealed: bool = false) -> Button:
+static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabled: bool = false, concealed: bool = false, alternate: bool = false) -> Button:
 	var b := Button.new()
 	b.clip_contents = true
 	b.custom_minimum_size = card_size
@@ -77,12 +81,17 @@ static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabl
 	for key in ["font_color", "font_disabled_color", "font_hover_color", "font_pressed_color"]:
 		b.add_theme_color_override(key, ink)
 	b.add_theme_font_size_override("font_size", maxi(12, int(card_size.x * 0.30)))
-	var tex := texture_at(back_path(back) if concealed else face_path(card, pack))
+	var tex := texture_at(back_path(back) if concealed else face_path(card, pack, alternate))
 	if tex != null:
-		b.icon = tex
-		b.expand_icon = true
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.add_theme_color_override("icon_disabled_color", Color.WHITE)
+		var art := TextureRect.new()
+		art.texture = tex
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(art)
+		art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT,Control.PRESET_MODE_KEEP_SIZE,1)
+		b.set_meta("original_card_art",true)
+		b.tooltip_text = "پشت کارت" if concealed else Rules.card_label(card)
 	else:
 		if not concealed:
 			var rank_label := Label.new()
