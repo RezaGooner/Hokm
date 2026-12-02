@@ -57,6 +57,9 @@ var lan_ip: String = ""
 var lan_seat: int = -1
 var lan_team_random: bool = true
 var font_family_used: String = ""
+var review_dialog: ConfirmationDialog
+var review_awaiting_return: bool = false
+var review_prompted_session: bool = false
 var heading_font: Font
 var sound_bus: String = "Master"
 var end_ad_attempted: bool = false
@@ -81,6 +84,9 @@ var last_safe: Vector4 = Vector4(-1,-1,-1,-1)
 
 func _ready() -> void:
 	profile.load_profile()
+	if Store.STORE in ["myket","bazaar"]:
+		profile.review_launch(Store.STORE)
+		profile.write_profile()
 	add_child(net)
 	add_child(ads)
 	ads.gate_finished.connect(_gate_finished)
@@ -119,7 +125,7 @@ func _clear() -> void:
 	stats_graph_grid = null
 	ads.set_banner(current_screen == "game")
 	for child in get_children():
-		if child == audio or child == net or child == ads or child == gate_dialog:
+		if child == audio or child == net or child == ads or child == gate_dialog or child == review_dialog:
 			continue
 		remove_child(child)
 		child.queue_free()
@@ -268,7 +274,8 @@ func _show_menu() -> void:
 	_menu_button(col,"درباره بازی و حریم خصوصی",_show_about)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۱۶٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۱٫۰٫۰ بتا (آزمایشی) • ساخته شده توسط رضا اسدی",14))
+	_maybe_review.call_deferred()
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -930,6 +937,9 @@ func _show_cut_effect(seat: int, kind: int) -> void:
 
 func _request_end_ad() -> void:
 	if current_screen == "game" and game.phase == "match_over":
+		if Store.STORE in ["myket","bazaar"]:
+			profile.review_match(Store.STORE)
+			profile.write_profile()
 		ads.begin_interstitial()
 
 func _on_trump(s: int) -> void:
@@ -1334,9 +1344,65 @@ func _gate_finished(allowed: bool, result: String) -> void:
 		gate_action = Callable()
 		_show_lan()
 
+func _store_url() -> String:
+	return "https://myket.ir/app/ir.rezagooner.hokm" if Store.STORE == "myket" else "https://cafebazaar.ir/app/ir.rezagooner.hokm"
+
 func _open_store() -> void:
-	var url := "https://myket.ir/app/ir.rezagooner.hokm" if Store.STORE == "myket" else "https://cafebazaar.ir/app/ir.rezagooner.hokm"
-	OS.shell_open(url)
+	if Store.STORE not in ["myket","bazaar"]:
+		return
+	if OS.shell_open(_store_url()) == OK:
+		if not bool(profile.review_record(Store.STORE).get("done",false)):
+			review_awaiting_return = true
+
+func _close_review() -> void:
+	if is_instance_valid(review_dialog):
+		review_dialog.queue_free()
+	review_dialog = null
+
+func _maybe_review() -> void:
+	if current_screen != "menu" or is_instance_valid(review_dialog) or ads.pending or ads.interstitial_pending or Store.STORE not in ["myket","bazaar"]:
+		return
+	if review_awaiting_return:
+		review_awaiting_return = false
+		_show_review_confirmation()
+		return
+	if review_prompted_session or not profile.review_due(Store.STORE,int(Time.get_unix_time_from_system())):
+		return
+	review_prompted_session = true
+	profile.review_defer(Store.STORE,int(Time.get_unix_time_from_system()))
+	profile.write_profile()
+	review_dialog = ConfirmationDialog.new()
+	review_dialog.title = "نظر شما"
+	var market := "مایکت" if Store.STORE == "myket" else "کافه‌بازار"
+	review_dialog.dialog_text = "با ثبت نظر در "+market+" به بهبود بازی حکم کمک کنید. ثبت نظر کاملاً اختیاری است."
+	review_dialog.ok_button_text = "ثبت نظر"
+	review_dialog.cancel_button_text = "بعداً"
+	review_dialog.add_button("قبلاً نظر داده‌ام",true,"done")
+	review_dialog.add_button("دیگر نپرس",true,"stop")
+	add_child(review_dialog)
+	review_dialog.confirmed.connect(func(): _close_review(); _open_store())
+	review_dialog.canceled.connect(_close_review)
+	review_dialog.custom_action.connect(func(action): 
+		if action in ["done","stop"]:
+			profile.review_confirm(Store.STORE)
+			profile.write_profile()
+			_close_review())
+	review_dialog.popup_centered(Vector2i(430,220))
+
+func _show_review_confirmation() -> void:
+	review_dialog = ConfirmationDialog.new()
+	review_dialog.title = "ثبت نظر"
+	review_dialog.dialog_text = "آیا نظر خود را در فروشگاه ثبت کردید؟"
+	review_dialog.ok_button_text = "بله، ثبت کردم"
+	review_dialog.cancel_button_text = "هنوز نه"
+	add_child(review_dialog)
+	review_dialog.confirmed.connect(func(): profile.review_confirm(Store.STORE); profile.write_profile(); _close_review())
+	review_dialog.canceled.connect(_close_review)
+	review_dialog.popup_centered(Vector2i(370,170))
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and review_awaiting_return:
+		_maybe_review.call_deferred()
 
 # Each marker represents exactly one completed trick, not a real card.
 # Both offline rules and LAN snapshots use the local player's team at index zero.
@@ -1528,6 +1594,21 @@ func _show_history() -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
 
+func _show_privacy_details() -> void:
+	current_screen = "privacy_details"
+	_clear()
+	root.add_child(_label("سیاست حریم خصوصی",28))
+	var col := _center_menu()
+	for paragraph in [
+		"اطلاعات تنظیمات، آمار، یادآوری نظر و ذخیره مسابقه تک‌نفره در حافظه دستگاه نگهداری می‌شوند.",
+		"در شبکه محلی، نام انتخابی، نشانی شبکه و داده‌های لازم برای اجرای بازی میان دستگاه‌های اتاق رد و بدل می‌شوند. از شبکه مورد اعتماد استفاده کنید.",
+		"نسخه دارای تبلیغات از SDK تپسل پلاس استفاده می‌کند. برای دریافت تبلیغات ممکن است سرویس تبلیغاتی داده‌های دستگاه و اتصال را طبق سیاست خود پردازش کند. بازی تک‌نفره بدون اینترنت قابل انجام است.",
+		"ثبت نظر اختیاری است و در فروشگاه انجام می‌شود. بازی به متن یا نتیجه نظر ثبت‌شده دسترسی ندارد.",
+		"پاک کردن داده‌های برنامه از تنظیمات اندروید، اطلاعات محلی را حذف می‌کند."
+	]:
+		col.add_child(_label(paragraph,16))
+	_menu_button(root,"بازگشت",_show_about)
+
 func _show_about() -> void:
 	current_screen = "about"
 	_clear()
@@ -1539,8 +1620,8 @@ func _show_about() -> void:
 	for paragraph in [
 		"تنظیمات، آمار و بازی ذخیره‌شده تک‌نفره در حافظه محلی دستگاه نگهداری می‌شوند.",
 		"بازی چندنفره از شبکه محلی و نشانی IP میزبان استفاده می‌کند. نام انتخابی و وضعیت بازی برای بازیکنان همان اتاق ارسال می‌شود. از شبکه مورد اعتماد استفاده کنید.",
-		"نسخه دارای تبلیغات از SDK تپسل استفاده می‌کند. برای دریافت تبلیغات ممکن است سرویس تبلیغاتی اطلاعات دستگاه و اتصال را مطابق سیاست خودش پردازش کند. بازی تک‌نفره بدون اینترنت نیز قابل انجام است.",
 		"پاک کردن داده‌های برنامه از تنظیمات اندروید، آمار و تنظیمات ذخیره‌شده محلی را حذف می‌کند."
 	]:
 		col.add_child(_label(paragraph,16))
+	_menu_button(col,"سیاست کامل حریم خصوصی",_show_privacy_details)
 	_menu_button(root,"بازگشت",_show_menu)

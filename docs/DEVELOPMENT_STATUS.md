@@ -1,4 +1,4 @@
-# Development status — 0.16.0 candidate
+# Development status — 1.0.0-beta.1 candidate
 - [x] 0.12.0 native CI successful (46919063199); original card and sound archives prepared by CI.
 - [x] Offline rules, configurable scoring, ace draw, save/resume, statistics.
 - [x] Four AI policies, public inference, single-observer ISMCTS; 176-round benchmark. Further ranking improvements open.
@@ -15,9 +15,11 @@
 - [x] 0.15.0 CI successful (46930062400, 46930061912).
 - [x] Owner confirmed advertising and rewarded theme unlock function on device; current Persian font accepted, no BYekan change requested.
 - [x] 0.16.0 AI-only revision: paired compatible-deal rollouts, team-aware simulation, small sampled endgame alpha-beta, root-guided ISMCTS, soft time budgets.
-- [ ] Verify 0.16.0 CI, benchmark and actual-device AI latency; device appearance, memory, animation and hotspot validation remain.
+- [x] 0.16.0 CI successful (46933426127, 46933426117).
+- [x] Beta.1: store-specific voluntary review reminders with persistent acknowledgement, separate full privacy disclosure and dual-store build matrix; actual desktop-rendered screenshots with captions configured.
+- [ ] Verify beta CI and actual-device AI latency, appearance, memory, animation and hotspot validation.
 - [x] Automatic reconnect across transient network loss implemented and covered by loopback tests in prior versions.
 - [ ] Confirm strength ranking on new independent seeds; validate reconnect on real devices.
-- [ ] Actual phone screenshots, privacy disclosure verification, publisher contacts, store policy check.
+- [ ] Confirm desktop-rendered screenshots and capture real Android screenshots if required by the store; privacy disclosure verification, publisher contacts, store policy check.
 - [ ] Signing secrets, verified release APK/AAB for both stores.
 Public repo; never commit secrets or unauthorized third-party assets. Debug builds only until release verification.

@@ -34,10 +34,14 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        store: ${{ fromJSON(github.event_name == 'push' && '["myket","bazaar"]' || format('["{0}"]', inputs.store || 'myket')) }}
     env:
       GODOT_VERSION: '4.5.1'
-      STORE: ${{ inputs.store || 'myket' }}
+      STORE: ${{ matrix.store }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -108,6 +112,22 @@ jobs:
           printf 'extends RefCounted\nconst STORE = "%s"\n' "$STORE" > core/store_config.gd
           godot --headless --editor --path . --import 2>&1 | tee /tmp/native-import.log
           ! grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/native-import.log
+      - name: Determine release signing availability
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_B64" && -n "$STOREPASS" && -n "$KEYALIAS" && -n "$KEYPASS" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Permanent signing secrets not configured; debug APK only, not for store publication."
+          fi
       - name: Export native test APK
         if: ${{ !inputs.release }}
         shell: bash
@@ -118,7 +138,7 @@ jobs:
           test -s "build/Hokm-${STORE}-native-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "build/Hokm-${STORE}-native-debug.apk"
       - name: Export and sign store packages
-        if: ${{ inputs.release }}
+        if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -146,8 +166,25 @@ jobs:
           test -s "$RUNNER_TEMP/unsigned.aab"
           jarsigner -keystore "$ks" -storepass:env STOREPASS -keypass:env KEYPASS -signedjar "build/Hokm-${STORE}-release.aab" "$RUNNER_TEMP/unsigned.aab" "$KEYALIAS"
           jarsigner -verify "build/Hokm-${STORE}-release.aab"
+      - name: Capture actual game screens (desktop renderer)
+        if: matrix.store == 'myket' && !inputs.release
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth python3-pil
+          mkdir -p screenshots/raw
+          timeout 90s xvfb-run -a -s '-screen 0 1280x1600x24' godot --path . --rendering-method gl_compatibility --resolution 720x1280 --script res://tests/capture_store.gd 2>&1 | tee /tmp/screenshots.log
+          ! grep -E 'SCRIPT ERROR|Parse Error' /tmp/screenshots.log
+          /usr/bin/python3 scripts/caption-screens.py
+      - uses: actions/upload-artifact@v4
+        if: matrix.store == 'myket' && !inputs.release
+        with:
+          name: Hokm-beta-screenshots
+          path: screenshots/store/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Hokm-${{ inputs.store || 'myket' }}-native-${{ inputs.release && 'release' || 'debug' }}
+          name: Hokm-${{ matrix.store }}-beta-${{ (inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true')) && 'signed' || 'debug' }}
           path: build/Hokm-*
           if-no-files-found: error

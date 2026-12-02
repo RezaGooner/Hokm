@@ -20,6 +20,7 @@ var rounds: int = 0
 var kots: int = 0
 var hakim_kots: int = 0
 var saved: Dictionary = {}
+var review_records: Dictionary = {}
 
 func load_profile() -> void:
 	var cfg := ConfigFile.new()
@@ -46,6 +47,8 @@ func load_profile() -> void:
 	hakim_kots = maxi(0,int(cfg.get_value("stats","hakim_kots",0)))
 	var data = cfg.get_value("match","snapshot",{})
 	saved = data if data is Dictionary else {}
+	var records = cfg.get_value("review","stores",{})
+	review_records = records if records is Dictionary else {}
 
 func write_profile() -> Error:
 	var cfg := ConfigFile.new()
@@ -54,7 +57,40 @@ func write_profile() -> Error:
 	for pair in [["wins",wins],["losses",losses],["rounds",rounds],["kots",kots],["hakim_kots",hakim_kots]]:
 		cfg.set_value("stats",pair[0],pair[1])
 	cfg.set_value("match","snapshot",saved)
+	cfg.set_value("review","stores",review_records)
 	return cfg.save(PATH)
+
+func review_record(store: String) -> Dictionary:
+	var data = review_records.get(store,{})
+	return data if data is Dictionary else {}
+
+func review_launch(store: String) -> void:
+	var record := review_record(store)
+	record["launches"] = maxi(0,int(record.get("launches",0)))+1
+	review_records[store] = record
+
+func review_match(store: String) -> void:
+	var record := review_record(store)
+	record["matches"] = maxi(0,int(record.get("matches",0)))+1
+	review_records[store] = record
+
+func review_due(store: String, now: int) -> bool:
+	if store not in ["myket","bazaar"]:
+		return false
+	var record := review_record(store)
+	return not bool(record.get("done",false)) and (int(record.get("launches",0)) >= 3 or int(record.get("matches",0)) >= 2) and now >= int(record.get("next",0))
+
+func review_defer(store: String, now: int) -> void:
+	var record := review_record(store)
+	var attempts := clampi(int(record.get("attempts",0)),0,3)
+	record["next"] = now+86400*int([7,14,30,45][attempts])
+	record["attempts"] = mini(3,attempts+1)
+	review_records[store] = record
+
+func review_confirm(store: String) -> void:
+	var record := review_record(store)
+	record["done"] = true
+	review_records[store] = record
 
 func theme_unlocked(index: int) -> bool:
 	return index in range(5) and (unlocked_themes & (1 << index)) != 0
