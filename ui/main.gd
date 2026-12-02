@@ -5,6 +5,7 @@ const AI = preload("res://core/hokm_ai.gd")
 const Appearance = preload("res://ui/appearance.gd")
 const Surface = preload("res://ui/table_surface.gd")
 const Profile = preload("res://core/local_profile.gd")
+const LAN = preload("res://core/lan_session.gd")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
 var game := Rules.new()
@@ -27,9 +28,20 @@ var audio: AudioStreamPlayer
 var sound_cache: Dictionary = {}
 var animated_card: int = -1
 var deal_pending: bool = false
+var net := LAN.new()
+var lan_mode: bool = false
+var lan_revision: int = -1
+var lan_names: Array = []
+var lan_humans: Array = []
+var lan_name: String = "بازیکن"
+var lan_ip: String = ""
+var lan_seat: int = -1
+var lan_team_random: bool = true
 
 func _ready() -> void:
 	profile.load_profile()
+	add_child(net)
+	net.changed.connect(_lan_changed)
 	var font_path := "res://assets/fonts/BYekan+.ttf"
 	if ResourceLoader.exists(font_path):
 		theme = Theme.new()
@@ -41,7 +53,7 @@ func _ready() -> void:
 
 func _clear() -> void:
 	for child in get_children():
-		if child == audio:
+		if child == audio or child == net:
 			continue
 		remove_child(child)
 		child.queue_free()
@@ -121,9 +133,10 @@ func _show_menu() -> void:
 	_menu_button(col,"بازی تک‌نفره جدید",_show_new)
 	if not profile.saved.is_empty():
 		_menu_button(col,"ادامه بازی ذخیره‌شده",_resume)
+	_menu_button(col,"بازی چندنفره محلی",_enter_lan)
 	_menu_button(col,"تنظیمات",_show_settings)
 	_menu_button(col,"آمار بازی",_show_stats)
-	col.add_child(_label("نسخه توسعه — چندنفره و تبلیغات هنوز فعال نیستند.",15))
+	col.add_child(_label("نسخه توسعه — شبکه محلی آزمایشی، تبلیغات هنوز فعال نیستند.",15))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	parent.add_child(_label(title,17))
@@ -229,6 +242,8 @@ func _resume() -> void:
 	_advance()
 
 func _save_match() -> void:
+	if lan_mode:
+		return
 	profile.saved = {} if game.phase == "match_over" else Profile.snapshot(game)
 	if not profile.saved.is_empty():
 		profile.saved["difficulty"] = difficulty
@@ -261,10 +276,13 @@ func _show_game() -> void:
 	cards.add_theme_constant_override("h_separation",4)
 	cards.add_theme_constant_override("v_separation",4)
 	margin.add_child(cards)
-	_menu_button(root,"ذخیره و بازگشت",_leave_game)
+	_menu_button(root,"خروج از اتاق" if lan_mode else "ذخیره و بازگشت",_leave_game)
 	_refresh()
 
 func _leave_game() -> void:
+	if lan_mode:
+		_exit_lan()
+		return
 	_save_match()
 	_show_menu()
 
@@ -296,14 +314,14 @@ func _seat_panel(seat: int, pos: Vector2) -> void:
 	var row := HBoxContainer.new()
 	panel.add_child(row)
 	var avatar := TextureRect.new()
-	avatar.texture = preload("res://assets/avatars/human.svg") if seat == 0 else preload("res://assets/avatars/robot.svg")
+	avatar.texture = preload("res://assets/avatars/human.svg") if (bool(lan_humans[seat]) if lan_mode and lan_humans.size() == 4 else seat == 0) else preload("res://assets/avatars/robot.svg")
 	avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	avatar.custom_minimum_size = Vector2(32,32)
 	row.add_child(avatar)
 	var col := VBoxContainer.new()
 	row.add_child(col)
-	var name_text: String = str(NAMES[seat]) + (" ♛" if game.hakim == seat else "")
+	var name_text: String = _seat_name(seat) + (" ♛" if game.hakim == seat else "")
 	col.add_child(_label(name_text,15))
 	var count: int = game.hands[seat].size()
 	if seat != 0 and count > 0:
@@ -349,7 +367,7 @@ func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
 		return
 	var trump_text := "—" if game.trump < 0 else str(Rules.SUITS[game.trump])
-	title_label.text = "خال حکم: %s  |  حاکم: %s" % [trump_text,NAMES[game.hakim]]
+	title_label.text = "خال حکم: %s  |  حاکم: %s" % [trump_text,_seat_name(game.hakim)]
 	score_label.text = "امتیاز ما %d : %d حریف  •  دورها %d : %d" % [game.scores[0],game.scores[1],game.tricks[0],game.tricks[1]]
 	_draw_board()
 	_empty(actions)
@@ -363,15 +381,18 @@ func _refresh() -> void:
 				actions.add_child(button)
 				button.pressed.connect(_on_trump.bind(s))
 	elif game.phase == "play":
-		status_label.text = "نوبت: " + NAMES[game.turn]
+		status_label.text = "نوبت: " + _seat_name(game.turn)
 		if save_error:
 			status_label.text += " — خطای ذخیره"
 	else:
 		var winner := 0 if game.tricks[0] == 7 else 1
 		status_label.text = ("برد شما" if winner == 0 else "برد حریف") + (" — پایان مسابقه" if game.phase == "match_over" else " — پایان دست")
-		var button := _button("مسابقه جدید" if game.phase == "match_over" else "دست بعدی",38)
-		actions.add_child(button)
-		button.pressed.connect(_on_next)
+		if not lan_mode or net.mode == "host":
+			var button := _button("مسابقه جدید" if game.phase == "match_over" else "دست بعدی",38)
+			actions.add_child(button)
+			button.pressed.connect(_on_next)
+		else:
+			status_label.text += " — منتظر میزبان"
 	var width := get_viewport_rect().size.x
 	var cw := clampf((width-60.0)/13.0,45.0,72.0)
 	var ch := cw*1.35
@@ -395,6 +416,9 @@ func _refresh() -> void:
 	deal_pending = false
 
 func _on_trump(s: int) -> void:
+	if lan_mode:
+		net.request("trump",s)
+		return
 	if not busy and game.choose_trump(0,s):
 		deal_pending = true
 		_save_match()
@@ -425,10 +449,16 @@ func _apply_card(seat: int, card: int) -> bool:
 	return true
 
 func _on_card(card: int) -> void:
+	if lan_mode:
+		net.request("card",card)
+		return
 	if not busy and _apply_card(0,card):
 		_advance()
 
 func _on_next() -> void:
+	if lan_mode:
+		net.next_round()
+		return
 	if game.phase == "match_over":
 		_show_new()
 	elif game.phase == "round_over":
@@ -499,3 +529,133 @@ func _play_sound(key: String) -> void:
 	audio.stream = sound_cache[key]
 	audio.volume_db = -12
 	audio.play()
+
+func _seat_name(seat: int) -> String:
+	if lan_mode and lan_names.size() == 4:
+		return "شما" if seat == 0 else str(lan_names[seat])
+	return str(NAMES[seat])
+
+func _enter_lan() -> void:
+	generation += 1
+	busy = false
+	lan_mode = true
+	lan_revision = -1
+	net.stop()
+	net.start_discovery()
+	_show_lan()
+
+func _exit_lan() -> void:
+	lan_mode = false
+	net.stop()
+	lan_revision = -1
+	_show_menu()
+
+func _show_lan() -> void:
+	current_screen = "lan"
+	_clear()
+	root.add_child(_label("بازی چندنفره محلی",29))
+	var col := _center_menu()
+	col.add_child(_label("همه گوشی‌ها را به یک Wi-Fi یا هات‌اسپات متصل کنید.",17))
+	if not net.status.is_empty():
+		col.add_child(_label(net.status,18))
+	if net.mode == "idle" or net.mode == "lost":
+		var name_field := LineEdit.new()
+		name_field.placeholder_text = "نام بازیکن"
+		name_field.text = lan_name
+		name_field.max_length = 24
+		name_field.custom_minimum_size.y = 42
+		col.add_child(name_field)
+		name_field.text_changed.connect(func(value): lan_name = value)
+		_select(col,"سطح ربات‌های میزبان",DIFFICULTIES,profile.difficulty,func(i): profile.difficulty = i; profile.write_profile())
+		_menu_button(col,"ساخت اتاق (۱ تا ۴ بازیکن)",_host_lan)
+		col.add_child(_label("پیوستن به اتاق",21))
+		_select(col,"جایگاه شما",["تصادفی","حریف چپ میزبان","یار میزبان","حریف راست میزبان"],lan_seat+1,func(i): lan_seat = i-1)
+		var ip_field := LineEdit.new()
+		ip_field.placeholder_text = "IP میزبان، مانند 192.168.43.1"
+		ip_field.text = lan_ip
+		ip_field.custom_minimum_size.y = 42
+		col.add_child(ip_field)
+		ip_field.text_changed.connect(func(value): lan_ip = value)
+		_menu_button(col,"اتصال با IP",func(): _join_lan(lan_ip.strip_edges()))
+		if net.mode == "lost" and not net.token.is_empty():
+			_menu_button(col,"اتصال مجدد به جایگاه قبلی",func(): net.reconnect())
+		for ip in net.rooms.keys():
+			var found_ip: String = str(ip)
+			_menu_button(col,"اتاق %s (%s)" % [net.rooms[ip]["name"],found_ip],_join_lan.bind(found_ip))
+		if net.rooms.is_empty():
+			col.add_child(_label("جستجوی اتاق‌ها... در صورت پیدا نشدن، IP را دستی وارد کنید.",15))
+	else:
+		if net.mode == "host":
+			var addresses: Array = []
+			for ip in IP.get_local_addresses():
+				if ip.is_valid_ip_address() and not ip.contains(":") and not ip.begins_with("127."):
+					addresses.append(ip)
+			col.add_child(_label("IP میزبان: "+", ".join(addresses),17))
+		var labels: Array = net.lobby.get("names",[])
+		var connected: Array = net.lobby.get("connected",[])
+		for i in range(labels.size()):
+			var team := "تیم میزبان" if i%2 == 0 else "تیم حریف"
+			col.add_child(_label("%d • %s — %s%s" % [i+1,labels[i],team," (متصل)" if connected[i] else ""],18))
+		if net.mode == "host":
+			col.add_child(_label("جایگاه‌های خالی با ربات پر می‌شوند.",17))
+			_menu_button(col,"شروع مسابقه",func(): net.start_match())
+		else:
+			col.add_child(_label("منتظر شروع مسابقه توسط میزبان",17))
+	_menu_button(root,"بازگشت / قطع اتصال",_exit_lan)
+
+func _host_lan() -> void:
+	net.difficulty = profile.difficulty
+	net.speed = profile.speed
+	net.target = profile.target
+	net.kot = profile.kot
+	net.hakim_kot = profile.hakim_kot
+	net.host(lan_name)
+
+func _join_lan(ip: String) -> void:
+	lan_ip = ip
+	net.join(ip,lan_name,lan_seat)
+
+func _lan_changed() -> void:
+	if not lan_mode:
+		return
+	if net.mode == "lost" or net.mode == "idle":
+		lan_revision = -1
+		net.start_discovery()
+		_show_lan()
+		return
+	if net.started and not net.view.is_empty():
+		var data: Dictionary = net.view
+		var rev: int = data.get("revision",-1)
+		if current_screen == "game" and rev == lan_revision:
+			return
+		var was_game := current_screen == "game"
+		var old_count: int = game.hands[0].size()
+		var old_seen: Array = game.trick.duplicate(true)
+		if old_seen.is_empty() and not game.history.is_empty():
+			old_seen = game.history.back().duplicate(true)
+		game = Rules.new()
+		game.hands[0] = data["hand"].duplicate()
+		for s in range(1,4):
+			game.hands[s].resize(int(data["counts"][s]))
+			game.hands[s].fill(-1)
+		for key in ["trick","history","tricks","scores","hakim","turn","trump","phase","target"]:
+			game.set(key,data[key])
+		game.kot_points = data["kot"]
+		game.hakim_kot_points = data["hakim_kot"]
+		lan_names = data["names"].duplicate()
+		lan_humans = data["humans"].duplicate()
+		lan_revision = rev
+		deal_pending = not was_game or game.hands[0].size() > old_count
+		var new_seen: Array = game.trick
+		if new_seen.is_empty() and not game.history.is_empty():
+			new_seen = game.history.back()
+		animated_card = -1
+		if was_game and not new_seen.is_empty() and new_seen != old_seen:
+			animated_card = int(new_seen.back()[1])
+			_play_sound("contact1")
+		if was_game:
+			_refresh()
+		else:
+			_show_game()
+		return
+	_show_lan()

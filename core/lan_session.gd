@@ -22,6 +22,9 @@ var names: Array = ["میزبان","","",""]
 var tokens: Array = ["","","",""]
 var peer_seat: Dictionary = {}
 var pending: Dictionary = {}
+var last_seen: Dictionary = {}
+var last_host_seen: float = 0.0
+var heartbeat_elapsed: float = 0.0
 var revision: int = 0
 var local_seat: int = -1
 var view: Dictionary = {}
@@ -54,9 +57,18 @@ func _process(delta: float) -> void:
 		var connection := peer.get_connection_status()
 		if connection == MultiplayerPeer.CONNECTION_CONNECTED and not sent_hello:
 			sent_hello = true
+			last_host_seen = _now()
 			_send(1,{"kind":"hello","version":PROTOCOL,"token":token,"name":player_name,"seat":desired_seat})
 		elif connection == MultiplayerPeer.CONNECTION_DISCONNECTED or (local_seat < 0 and _now() > connect_deadline):
 			_client_lost("اتصال برقرار نشد یا میزبان قطع شد.")
+			return
+	if mode == "client" and sent_hello:
+		heartbeat_elapsed += delta
+		if heartbeat_elapsed >= 1.0:
+			heartbeat_elapsed = 0.0
+			_send(1,{"kind":"ping"})
+		if local_seat >= 0 and _now()-last_host_seen > 8.0:
+			_client_lost("ارتباط با میزبان قطع شد.")
 			return
 	var limit := 128
 	while peer != null and peer.get_available_packet_count() > 0 and limit > 0:
@@ -71,11 +83,16 @@ func _process(delta: float) -> void:
 		if mode == "host":
 			_server_message(sender,data)
 		elif mode == "client" and sender == 1:
+			last_host_seen = _now()
 			_client_message(data)
 	if mode == "host" and peer != null:
 		for id in pending.keys():
 			if _now() > float(pending[id]):
 				pending.erase(id)
+				peer.disconnect_peer(int(id),true)
+		for id in last_seen.keys():
+			if _now()-float(last_seen[id]) > 6.0:
+				_peer_disconnected(int(id))
 				peer.disconnect_peer(int(id),true)
 		if started and game != null and game.phase in ["choose_trump","play"]:
 			var actor: int = game.hakim if game.phase == "choose_trump" else game.turn
@@ -149,6 +166,7 @@ func reconnect() -> Error:
 	return join(address,player_name,desired_seat,port,token)
 
 func stop(clear_identity: bool = true) -> void:
+	mode = "idle"
 	if peer != null:
 		peer.close()
 		peer = null
@@ -166,6 +184,8 @@ func stop(clear_identity: bool = true) -> void:
 	revision = 0
 	peer_seat = {}
 	pending = {}
+	last_seen = {}
+	heartbeat_elapsed = 0.0
 	seats = [1,0,0,0]
 	names = ["میزبان","","",""]
 	tokens = ["","","",""]
@@ -192,7 +212,10 @@ func _peer_connected(id: int) -> void:
 	pending[id] = _now()+10.0
 
 func _peer_disconnected(id: int) -> void:
+	if mode != "host":
+		return
 	pending.erase(id)
+	last_seen.erase(id)
 	if not peer_seat.has(id):
 		return
 	var seat: int = peer_seat[id]
@@ -253,10 +276,15 @@ func _server_message(id: int, data: Dictionary) -> void:
 		seats[seat] = id
 		peer_seat[id] = seat
 		pending.erase(id)
+		last_seen[id] = _now()
 		_send(id,{"kind":"welcome","seat":seat})
 		_publish()
 		return
 	if not peer_seat.has(id):
+		return
+	last_seen[id] = _now()
+	if kind == "ping":
+		_send(id,{"kind":"pong"})
 		return
 	if kind == "move":
 		var action = data.get("action")
@@ -264,7 +292,10 @@ func _server_message(id: int, data: Dictionary) -> void:
 		var seq = data.get("revision")
 		if action is String and value is int and seq is int:
 			if not _apply(int(peer_seat[id]),action,value,seq):
-				_send(id,{"kind":"state","view":_snapshot(int(peer_seat[id]))}) if started else _reject(id,"مسابقه هنوز شروع نشده است.")
+				if started:
+					_send(id,{"kind":"state","view":_snapshot(int(peer_seat[id]))})
+				else:
+					_reject(id,"مسابقه هنوز شروع نشده است.")
 
 func _client_message(data: Dictionary) -> void:
 	match data.get("kind"):
