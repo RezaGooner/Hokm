@@ -1,0 +1,29 @@
+name: Hokm source backup
+on:
+  push:
+    paths:
+      - '.github/workflows/backup-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 31fd4bc36f114e713f567aba260e57e7c1d37b2a
+          fetch-depth: 1
+      - name: Archive exact published source
+        run: |
+          set -euo pipefail
+          mkdir -p backup
+          git archive --format=zip --prefix=Hokm/ HEAD > backup/Hokm-source-beta.2.zip
+          git rev-parse HEAD > backup/SOURCE_COMMIT.txt
+          sha256sum backup/Hokm-source-beta.2.zip > backup/SOURCE_SHA256.txt
+          unzip -t backup/Hokm-source-beta.2.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hokm-source-beta.2
+          path: backup/
+          if-no-files-found: error
