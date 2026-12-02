@@ -20,6 +20,8 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	check(main.current_screen == "intro", "Intro loads")
+	check(main.theme != null and main.theme.default_font != null, "Bundled Persian font loaded")
+	check(not main.font_family_used.is_empty(), "Font family detected")
 	main._show_menu()
 	await process_frame
 	check(main.current_screen == "menu", "Menu loads")
@@ -39,6 +41,16 @@ func _run() -> void:
 	await process_frame
 	check(main.current_screen == "game", "Table loads")
 	check(main.game.hands.size() == 4, "Four seats")
+	for dims in [Vector2i(640,1280),Vector2i(960,480),Vector2i(640,480)]:
+		root.size = dims
+		await process_frame
+		await process_frame
+		main._refresh()
+		await process_frame
+		check(main.cards.columns in [7,13],"Responsive hand columns")
+		check(main.hand_scroll.size.y+2.0 >= main.hand_scroll.custom_minimum_size.y,"Hand height reserved")
+	root.size = Vector2i(640,480)
+	await process_frame
 	main._leave_game()
 	await process_frame
 	check(not main.profile.saved.is_empty(), "Game stored")

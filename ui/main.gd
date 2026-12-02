@@ -42,6 +42,7 @@ var lan_name: String = "بازیکن"
 var lan_ip: String = ""
 var lan_seat: int = -1
 var lan_team_random: bool = true
+var font_family_used: String = ""
 
 func _ready() -> void:
 	profile.load_profile()
@@ -49,14 +50,22 @@ func _ready() -> void:
 	add_child(ads)
 	ads.gate_finished.connect(_gate_finished)
 	net.changed.connect(_lan_changed)
-	var font_path := "res://assets/fonts/BYekan+.ttf"
-	if ResourceLoader.exists(font_path):
-		theme = Theme.new()
-		theme.default_font = load(font_path) as Font
+	_apply_persian_font()
 	audio = AudioStreamPlayer.new()
 	add_child(audio)
 	get_viewport().size_changed.connect(_resize)
 	_show_intro()
+
+func _apply_persian_font() -> void:
+	for path in ["res://assets/fonts/BYekan+.ttf","res://assets/fonts/Vazirmatn-Regular.ttf"]:
+		if ResourceLoader.exists(path):
+			var loaded := load(path) as Font
+			if loaded != null:
+				theme = Theme.new()
+				theme.default_font = loaded
+				font_family_used = loaded.get_font_name()
+				return
+	push_warning("Persian bundled font missing")
 
 func _clear() -> void:
 	ads.set_banner(current_screen == "game")
@@ -71,7 +80,7 @@ func _clear() -> void:
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root = VBoxContainer.new()
 	add_child(root)
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE, 14)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE, 12)
 	_reserve_banner()
 	root.add_theme_constant_override("separation", 6)
 
@@ -79,6 +88,7 @@ func _label(value: String, font_size: int = 20) -> Label:
 	var label := Label.new()
 	label.text = value
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.text_direction = Control.TEXT_DIRECTION_AUTO
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size",font_size)
 	label.add_theme_color_override("font_color",Color("#fff6e2"))
@@ -263,22 +273,23 @@ func _save_match() -> void:
 func _show_game() -> void:
 	current_screen = "game"
 	_clear()
-	title_label = _label("",21)
+	title_label = _label("",20)
 	root.add_child(title_label)
-	score_label = _label("",18)
+	score_label = _label("",17)
 	root.add_child(score_label)
-	status_label = _label("",18)
+	status_label = _label("",17)
 	root.add_child(status_label)
 	board = Control.new()
-	board.custom_minimum_size.y = 208
+	board.custom_minimum_size.y = 185
 	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(board)
+	board.resized.connect(func(): _redraw_board.call_deferred())
 	actions = HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(actions)
 	hand_scroll = ScrollContainer.new()
 	hand_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	hand_scroll.custom_minimum_size.y = 100
+	hand_scroll.custom_minimum_size.y = 70
 	root.add_child(hand_scroll)
 	var margin := CenterContainer.new()
 	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -287,7 +298,9 @@ func _show_game() -> void:
 	cards.add_theme_constant_override("h_separation",4)
 	cards.add_theme_constant_override("v_separation",4)
 	margin.add_child(cards)
-	_menu_button(root,"خروج از اتاق" if lan_mode else "ذخیره و بازگشت",_leave_game)
+	var leave := _button("خروج از اتاق" if lan_mode else "ذخیره و بازگشت",36)
+	root.add_child(leave)
+	leave.pressed.connect(_leave_game)
 	_refresh()
 
 func _leave_game() -> void:
@@ -318,51 +331,69 @@ func _position(node: Control, anchor: Vector2, dimensions: Vector2) -> void:
 	node.offset_top = -dimensions.y / 2.0
 	node.offset_bottom = dimensions.y / 2.0
 
-func _seat_panel(seat: int, pos: Vector2) -> void:
+func _redraw_board() -> void:
+	if current_screen == "game" and is_instance_valid(board):
+		_draw_board()
+
+func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	var panel := PanelContainer.new()
 	var p := Appearance.palette(profile.theme_index)
 	var highlighted := (game.phase == "play" and game.turn == seat) or (game.phase == "choose_trump" and game.hakim == seat)
 	panel.add_theme_stylebox_override("panel",Appearance.style(Color(p[0],0.85),p[2] if highlighted else Color(p[2],0.28),10,2 if highlighted else 1))
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",5)
 	panel.add_child(row)
 	var avatar := TextureRect.new()
 	avatar.texture = preload("res://assets/avatars/human.svg") if (bool(lan_humans[seat]) if lan_mode and lan_humans.size() == 4 else seat == 0) else preload("res://assets/avatars/robot.svg")
 	avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	avatar.custom_minimum_size = Vector2(32,32)
+	avatar.custom_minimum_size = Vector2(30,30)
 	row.add_child(avatar)
 	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation",0)
 	row.add_child(col)
-	var name_text: String = _seat_name(seat) + (" ♛" if game.hakim == seat else "")
-	col.add_child(_label(name_text,15))
+	var name_label := _label(_seat_name(seat),15)
+	name_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	col.add_child(name_label)
 	var count: int = game.hands[seat].size()
-	if seat != 0 and count > 0:
-		var backs := HBoxContainer.new()
-		col.add_child(backs)
-		for i in range(mini(count,3)):
-			backs.add_child(Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(18,25),false,true))
-		backs.add_child(_label(str(count),14))
-	_position(panel,pos,Vector2(122,62))
+	var detail := _label(("%d کارت" % count) + (" • حاکم" if game.hakim == seat else ""),12)
+	detail.autowrap_mode = TextServer.AUTOWRAP_OFF
+	detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	col.add_child(detail)
+	_position(panel,pos,dimensions)
 
 func _draw_board() -> void:
 	_empty(board)
-	_seat_panel(2,Vector2(0.5,0.13))
-	_seat_panel(1,Vector2(0.13,0.50))
-	_seat_panel(3,Vector2(0.87,0.50))
-	_seat_panel(0,Vector2(0.5,0.87))
+	var width := maxf(board.size.x,320.0)
+	var height := maxf(board.size.y,185.0)
+	var portrait := get_viewport_rect().size.y > get_viewport_rect().size.x
+	var panel_size := Vector2(clampf(width*0.24,132.0,170.0),54.0)
+	var card_w := clampf(minf(width*0.12,height*0.20),38.0,76.0) if portrait else clampf(minf(width*0.083,height*0.24),34.0,59.0)
+	var card_size := Vector2(card_w,card_w*1.35)
+	var dx := minf(width*0.37,width*0.5-panel_size.x*0.5-5.0)
+	var dy := minf(height*0.5-panel_size.y*0.5-5.0,card_size.y*(1.20 if portrait else 0.55)+panel_size.y*0.5+10.0)
+	var origins: Array = [Vector2(0.5,0.5+dy/height),Vector2(0.5-dx/width,0.5),Vector2(0.5,0.5-dy/height),Vector2(0.5+dx/width,0.5)]
+	for seat in [2,1,3,0]:
+		_seat_panel(seat,origins[seat],panel_size)
 	var shown: Array = game.trick
 	if shown.is_empty() and not game.history.is_empty():
 		shown = game.history.back()
-	var wide := get_viewport_rect().size.x > 780
-	var card_size := Vector2(44,61) if wide else Vector2(38,53)
-	var positions := [Vector2(0.57,0.61),Vector2(0.40,0.58),Vector2(0.43,0.39),Vector2(0.60,0.40)]
+	var positions: Array = []
+	if portrait:
+		var x := (card_size.x+8.0)*0.5/width
+		var y := (card_size.y+8.0)*0.5/height
+		positions = [Vector2(0.5+x,0.5+y),Vector2(0.5-x,0.5+y),Vector2(0.5-x,0.5-y),Vector2(0.5+x,0.5-y)]
+	else:
+		for i in [3,0,1,2]:
+			positions.append(Vector2(0.5+(i-1.5)*(card_size.x+6.0)/width,0.5))
 	for entry in shown:
 		var seat := int(entry[0])
 		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size)
 		_position(card,positions[seat],card_size)
 		if int(entry[1]) == animated_card:
 			var end := card.position
-			var origins := [Vector2(0.5,0.87),Vector2(0.13,0.5),Vector2(0.5,0.13),Vector2(0.87,0.5)]
 			var origin: Vector2 = origins[seat]
 			card.position = end + (origin - positions[seat])*board.size
 			card.modulate.a = 0.45
@@ -378,18 +409,20 @@ func _draw_board() -> void:
 func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
 		return
-	var trump_text := "—" if game.trump < 0 else str(Rules.SUITS[game.trump])
+	var trump_text := "انتخاب نشده" if game.trump < 0 else str(Appearance.SUIT_NAMES[game.trump])
 	title_label.text = "خال حکم: %s  |  حاکم: %s" % [trump_text,_seat_name(game.hakim)]
 	score_label.text = "امتیاز ما %d : %d حریف  •  دورها %d : %d" % [game.scores[0],game.scores[1],game.tricks[0],game.tricks[1]]
 	_draw_board()
 	_empty(actions)
 	_empty(cards)
 	if game.phase == "choose_trump":
-		status_label.text = "انتخاب حکم: " + NAMES[game.hakim]
+		status_label.text = "انتخاب حکم: " + _seat_name(game.hakim)
 		if game.hakim == 0:
 			for s in range(4):
-				var button := _button(str(Rules.SUITS[s]),38)
-				button.custom_minimum_size.x = 50
+				var button := _button(str(Appearance.SUIT_NAMES[s]),38)
+				button.icon = Appearance.SUIT_ICONS[s]
+				button.expand_icon = true
+				button.custom_minimum_size.x = 78
 				actions.add_child(button)
 				button.pressed.connect(_on_trump.bind(s))
 	elif game.phase == "play":
@@ -405,12 +438,16 @@ func _refresh() -> void:
 			button.pressed.connect(_on_next)
 		else:
 			status_label.text += " — منتظر میزبان"
-	var width := get_viewport_rect().size.x
-	var cw := clampf((width-60.0)/13.0,45.0,72.0)
+	var viewport_size := get_viewport_rect().size
+	var portrait := viewport_size.y > viewport_size.x
+	var available := maxf(220.0,viewport_size.x-36.0)
+	cards.columns = 7 if portrait else 13
+	var cw := clampf((available-4.0*(cards.columns-1))/cards.columns,26.0,82.0)
+	if not portrait:
+		cw = minf(cw,maxf(26.0,viewport_size.y*0.13))
 	var ch := cw*1.35
-	cards.columns = clampi(int((width-36.0)/(cw+4.0)),4,13)
 	var count: int = game.hands[0].size()
-	hand_scroll.custom_minimum_size.y = minf(170.0,ceilf(float(maxi(count,1))/cards.columns)*(ch+4.0)+8.0)
+	hand_scroll.custom_minimum_size.y = ceilf(float(maxi(count,1))/cards.columns)*(ch+4.0)+6.0
 	var legal := game.legal_cards(0)
 	for c in game.hands[0]:
 		var card := int(c)
@@ -691,7 +728,7 @@ func _reserve_banner() -> void:
 		return
 	var pixels := ads.banner_height()
 	var window_height := maxf(1.0,float(get_window().size.y))
-	root.offset_bottom = -14.0 - pixels*get_viewport_rect().size.y/window_height
+	root.offset_bottom = -12.0 - pixels*get_viewport_rect().size.y/window_height
 
 func _gate(action: Callable) -> void:
 	if ads.pending or is_instance_valid(gate_dialog):

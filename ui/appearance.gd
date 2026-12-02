@@ -1,6 +1,8 @@
 extends RefCounted
 
 const Rules = preload("res://core/hokm_rules.gd")
+const SUIT_NAMES = ["پیک","دل","خشت","گشنیز"]
+const SUIT_ICONS = [preload("res://assets/suits/spade.svg"),preload("res://assets/suits/heart.svg"),preload("res://assets/suits/diamond.svg"),preload("res://assets/suits/club.svg")]
 const NAMES = ["کلاسیک", "لوکس", "نئون", "چوبی", "فرش ایرانی"]
 const COLORS = [
 	["#091d18", "#15533c", "#bfa46b"],
@@ -44,6 +46,7 @@ static func back_path(index: int) -> String:
 
 static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabled: bool = false, concealed: bool = false) -> Button:
 	var b := Button.new()
+	b.clip_contents = true
 	b.custom_minimum_size = card_size
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -72,6 +75,29 @@ static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabl
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.add_theme_color_override("icon_disabled_color", Color.WHITE)
 	else:
-		b.text = ["◆", "✦", "◇", "✣"][back % 4] if concealed else Rules.RANKS[Rules.rank_of(card)] + "\n" + Rules.SUITS[Rules.suit(card)]
+		if not concealed:
+			var rank_label := Label.new()
+			rank_label.text = Rules.RANKS[Rules.rank_of(card)]
+			rank_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			rank_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			rank_label.text_direction = Control.TEXT_DIRECTION_LTR
+			rank_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			rank_label.add_theme_font_size_override("font_size", maxi(13,int(card_size.x*0.39)))
+			rank_label.add_theme_color_override("font_color",ink)
+			b.add_child(rank_label)
+			rank_label.anchor_right = 1.0
+			rank_label.anchor_bottom = 0.49
+		var suit_icon := TextureRect.new()
+		suit_icon.texture = SUIT_ICONS[back%4 if concealed else Rules.suit(card)]
+		suit_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		suit_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		suit_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if concealed:
+			suit_icon.modulate = Color("#eed6a4")
+		b.add_child(suit_icon)
+		suit_icon.anchor_left = 0.25
+		suit_icon.anchor_right = 0.75
+		suit_icon.anchor_top = 0.23 if concealed else 0.49
+		suit_icon.anchor_bottom = 0.77 if concealed else 0.89
 		b.tooltip_text = "پشت کارت" if concealed else Rules.card_label(card)
 	return b
