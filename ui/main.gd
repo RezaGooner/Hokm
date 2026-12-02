@@ -587,7 +587,7 @@ func _redraw_board() -> void:
 func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	var panel := PanelContainer.new()
 	var p := Appearance.palette(profile.theme_index)
-	var highlighted := (game.phase == "play" and game.turn == seat) or (game.phase == "choose_trump" and game.hakim == seat)
+	var highlighted := not ace_drawing and ((game.phase == "play" and game.turn == seat) or (game.phase == "choose_trump" and game.hakim == seat))
 	var is_hakim := seat == game.hakim and (not ace_drawing or ace_visible >= ace_sequence.size())
 	var frame := Appearance.style(Color(p[0],0.90),Color("#ffe29b") if is_hakim else (Color(p[2]) if highlighted else Color(p[2],0.28)),10,3 if is_hakim else (2 if highlighted else 1))
 	if is_hakim:
@@ -934,7 +934,9 @@ func _request_end_ad() -> void:
 
 func _on_trump(s: int) -> void:
 	if lan_mode:
-		net.request("trump",s)
+		if not net.request("trump",s):
+			trump_choice_pending = false
+			_refresh.call_deferred()
 		return
 	if not busy and game.choose_trump(0,s):
 		deal_pending = true
@@ -1202,6 +1204,7 @@ func _lan_changed() -> void:
 		lan_revision = rev
 		lan_collect_locked = bool(data.get("collecting",false))
 		var draw_active := bool(data.get("drawing",false))
+		var draw_finished := ace_drawing and not draw_active
 		if draw_active and not ace_drawing:
 			var seq: Array = data.get("ace_draw",[])
 			_begin_ace_draw(seq,Motion.ace_duration(seq.size())-float(data.get("draw_remaining",0.0)))
@@ -1213,7 +1216,7 @@ func _lan_changed() -> void:
 			_begin_collection(game.history.back())
 		elif game.history.is_empty() and (old_history > 0 or not was_game):
 			_reset_collection()
-		deal_pending = not was_game or game.hands[0].size() > old_count
+		deal_pending = draw_finished or not was_game or game.hands[0].size() > old_count
 		var new_seen: Array = collect_cards if not collect_cards.is_empty() else game.trick
 		animated_card = -1
 		if was_game and not new_seen.is_empty() and new_seen != old_seen:
