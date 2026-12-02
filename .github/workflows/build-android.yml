@@ -50,6 +50,11 @@ jobs:
         if: steps.project.outputs.ready == 'true'
         with:
           packages: 'platform-tools'
+      - uses: actions/cache@v4
+        if: steps.project.outputs.ready == 'true'
+        with:
+          path: ~/.android/debug.keystore
+          key: hokm-ci-debug-keystore-v1
       - name: Configure SDK and debug signing
         if: steps.project.outputs.ready == 'true'
         shell: bash
@@ -61,9 +66,13 @@ jobs:
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > "$HOME/.config/godot/editor_settings-4.5.tres"
       - name: Import and test
         if: steps.project.outputs.ready == 'true'
+        shell: bash
         run: |
+          set -euo pipefail
           godot --headless --editor --path . --import
           godot --headless --path . --script res://tests/test_rules.gd
+          timeout 45s godot --headless --path . --script res://tests/test_ui.gd 2>&1 | tee /tmp/hokm-ui.log
+          ! grep -E "SCRIPT ERROR|Parse Error|Hokm UI test failures: [1-9]" /tmp/hokm-ui.log
       - name: Export debug APK
         if: steps.project.outputs.ready == 'true'
         run: |

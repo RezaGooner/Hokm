@@ -297,9 +297,9 @@ func _seat_panel(seat: int, pos: Vector2) -> void:
 	row.add_child(avatar)
 	var col := VBoxContainer.new()
 	row.add_child(col)
-	var name_text := NAMES[seat] + (" ♛" if game.hakim == seat else "")
+	var name_text: String = str(NAMES[seat]) + (" ♛" if game.hakim == seat else "")
 	col.add_child(_label(name_text,15))
-	var count := game.hands[seat].size()
+	var count: int = game.hands[seat].size()
 	if seat != 0 and count > 0:
 		var backs := HBoxContainer.new()
 		col.add_child(backs)
