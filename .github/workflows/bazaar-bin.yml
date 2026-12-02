@@ -1,0 +1,82 @@
+name: Hokm Bazaar BIN
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bazaar-bin.yml'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful native build run containing the signed Bazaar AAB
+        required: true
+        default: '46940712828'
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  genbin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download exact signed Bazaar AAB
+        uses: actions/download-artifact@v4
+        with:
+          name: Hokm-bazaar-beta-signed-aab
+          run-id: ${{ inputs.source_run_id || '46940712828' }}
+          github-token: ${{ github.token }}
+          path: input
+      - name: Download official Bazaar Bundle Signer and verify release checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 'https://github.com/cafebazaar/bundle-signer/releases/download/v0.1.14/bundlesigner-0.1.14.jar' -o "$RUNNER_TEMP/bundlesigner.jar"
+          printf '%s  %s\n' 'aef2c387f678558e3a4baddab9730fbdca64ef28a0e2e0245491e1088b4968f5' "$RUNNER_TEMP/bundlesigner.jar" | sha256sum --check
+      - name: Generate signed BIN for the existing AAB
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in KEYSTORE_B64 STOREPASS KEYALIAS KEYPASS; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing release signing secret: $name"; exit 1; fi
+          done
+          ks="$(mktemp "$RUNNER_TEMP/hokm-signing.XXXXXX.jks")"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+          bundle="$PWD/input/Hokm-bazaar-release.aab"
+          test -s "$bundle"
+          jarsigner -verify "$bundle" | tee "$RUNNER_TEMP/aab-verify.txt"
+          grep -F 'jar verified.' "$RUNNER_TEMP/aab-verify.txt"
+          keytool -exportcert -keystore "$ks" -storepass:env STOREPASS -alias "$KEYALIAS" -file "$RUNNER_TEMP/hokm-cert.der"
+          fingerprint="$(sha256sum "$RUNNER_TEMP/hokm-cert.der" | cut -d' ' -f1)"
+          keytool -printcert -jarfile "$bundle" > "$RUNNER_TEMP/aab-cert.txt"
+          grep -qiF "$(echo "$fingerprint" | sed 's/../&:/g;s/:$//')" "$RUNNER_TEMP/aab-cert.txt"
+          mkdir -p output
+          java -Xmx4g -jar "$RUNNER_TEMP/bundlesigner.jar" genbin --bundle "$bundle" --bin "$PWD/output" --v2-signing-enabled true --v3-signing-enabled false --ks "$ks" --ks-key-alias "$KEYALIAS" --ks-pass env:STOREPASS --key-pass env:KEYPASS
+          mapfile -d '' -t bins < <(find output -type f -name '*.bin' -print0)
+          if [[ ${#bins[@]} -ne 1 ]]; then echo "::error::Expected exactly one generated BIN"; exit 1; fi
+          test -s "${bins[0]}"
+          mkdir -p publish
+          cp "${bins[0]}" publish/Hokm-bazaar-release.bin
+          cp "$bundle" publish/Hokm-bazaar-release.aab
+          (cd publish && sha256sum *.aab *.bin > SHA256SUMS.txt)
+          ls -lh publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hokm-bazaar-signed-bin
+          path: publish/Hokm-bazaar-release.bin
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hokm-bazaar-aab-and-bin
+          path: publish/
+          if-no-files-found: error
