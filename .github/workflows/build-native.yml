@@ -19,16 +19,16 @@ on:
       store:
         description: Target store
         type: choice
-        options: [myket, bazaar]
-        default: myket
+        options: [both, myket, bazaar]
+        default: both
       enable_ads:
         description: Embed publisher SDK app identifier (distributed in APK)
         type: boolean
-        default: false
+        default: true
       release:
         description: Signed store APK and AAB (requires signing secrets)
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 jobs:
@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        store: ${{ fromJSON(github.event_name == 'push' && '["myket","bazaar"]' || format('["{0}"]', inputs.store || 'myket')) }}
+        store: ${{ fromJSON((github.event_name == 'push' || inputs.store == 'both') && '["myket","bazaar"]' || format('["{0}"]', inputs.store || 'myket')) }}
     env:
       GODOT_VERSION: '4.5.1'
       STORE: ${{ matrix.store }}
@@ -129,7 +129,7 @@ jobs:
             echo "::warning::Permanent signing secrets not configured; debug APK only, not for store publication."
           fi
       - name: Export optimized test APKs (release engine, existing debug signing)
-        if: ${{ !inputs.release }}
+        if: ${{ !inputs.release && (github.event_name != 'push' || steps.signing.outputs.ready != 'true') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -167,20 +167,45 @@ jobs:
           done
           umask 077
           ks="$RUNNER_TEMP/hokm-release.jks"
-          trap 'rm -f "$ks"' EXIT
+          cp export_presets.cfg "$RUNNER_TEMP/release-preset.cfg"
+          trap 'rm -f "$ks"; cp "$RUNNER_TEMP/release-preset.cfg" export_presets.cfg' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+          keytool -list -keystore "$ks" -storepass:env STOREPASS -alias "$KEYALIAS" >/dev/null
+          keytool -exportcert -keystore "$ks" -storepass:env STOREPASS -alias "$KEYALIAS" -file "$RUNNER_TEMP/hokm-cert.der"
+          fingerprint="$(sha256sum "$RUNNER_TEMP/hokm-cert.der" | cut -d' ' -f1)"
           mkdir -p build
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          for abi in arm64-v8a armeabi-v7a universal; do
+            cp "$RUNNER_TEMP/release-preset.cfg" export_presets.cfg
+            sed -i 's|package/signed=true|package/signed=false|' export_presets.cfg
+            if [[ "$abi" == arm64-v8a ]]; then
+              sed -i 's|architectures/armeabi-v7a=true|architectures/armeabi-v7a=false|' export_presets.cfg
+            elif [[ "$abi" == armeabi-v7a ]]; then
+              sed -i 's|architectures/arm64-v8a=true|architectures/arm64-v8a=false|' export_presets.cfg
+            fi
+            godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned-$abi.apk" 2>&1 | tee "/tmp/release-$abi.log"
+            ! grep -E 'SCRIPT ERROR|Parse Error|Export failed' "/tmp/release-$abi.log"
+            test -s "$RUNNER_TEMP/unsigned-$abi.apk"
+            "$tools/zipalign" -f -P 16 4 "$RUNNER_TEMP/unsigned-$abi.apk" "$RUNNER_TEMP/aligned-$abi.apk"
+            out="build/Hokm-${STORE}-$abi-release.apk"
+            "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$KEYALIAS" --ks-pass env:STOREPASS --key-pass env:KEYPASS --out "$out" "$RUNNER_TEMP/aligned-$abi.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$out" | tee "$RUNNER_TEMP/verify-$abi.txt"
+            grep -iF "$fingerprint" "$RUNNER_TEMP/verify-$abi.txt"
+            if [[ "$abi" != universal ]]; then
+              python3 scripts/apk-size-report.py "$out" "$abi"
+            fi
+          done
+          cp "$RUNNER_TEMP/release-preset.cfg" export_presets.cfg
           sed -i 's|package/signed=true|package/signed=false|' export_presets.cfg
-          godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.apk"
-          test -s "$RUNNER_TEMP/unsigned.apk"
-          "$ANDROID_HOME/build-tools/35.0.1/zipalign" -f -P 16 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" sign --ks "$ks" --ks-key-alias "$KEYALIAS" --ks-pass env:STOREPASS --key-pass env:KEYPASS --out "build/Hokm-${STORE}-release.apk" "$RUNNER_TEMP/aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "build/Hokm-${STORE}-release.apk"
           sed -i '/^\[preset.0.options\]/a gradle_build/export_format=1' export_presets.cfg
-          godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.aab"
+          godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.aab" 2>&1 | tee /tmp/release-aab.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Export failed' /tmp/release-aab.log
           test -s "$RUNNER_TEMP/unsigned.aab"
           jarsigner -keystore "$ks" -storepass:env STOREPASS -keypass:env KEYPASS -signedjar "build/Hokm-${STORE}-release.aab" "$RUNNER_TEMP/unsigned.aab" "$KEYALIAS"
-          jarsigner -verify "build/Hokm-${STORE}-release.aab"
+          jarsigner -verify "build/Hokm-${STORE}-release.aab" | tee "$RUNNER_TEMP/aab-verify.txt"
+          grep -F 'jar verified.' "$RUNNER_TEMP/aab-verify.txt"
+          keytool -printcert -jarfile "build/Hokm-${STORE}-release.aab" | tee "$RUNNER_TEMP/aab-cert.txt"
+          grep -iF "$(echo "$fingerprint" | sed 's/../&:/g;s/:$//')" "$RUNNER_TEMP/aab-cert.txt"
       - name: Capture actual game screens (desktop renderer)
         if: matrix.store == 'myket' && !inputs.release
         shell: bash
@@ -199,13 +224,13 @@ jobs:
           path: screenshots/store/*.png
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.release }}
+        if: ${{ !inputs.release && (github.event_name != 'push' || steps.signing.outputs.ready != 'true') }}
         with:
           name: Hokm-${{ matrix.store }}-beta-arm64-optimized-test
           path: build/Hokm-*-arm64-v8a-optimized-test.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.release }}
+        if: ${{ !inputs.release && (github.event_name != 'push' || steps.signing.outputs.ready != 'true') }}
         with:
           name: Hokm-${{ matrix.store }}-beta-arm32-optimized-test
           path: build/Hokm-*-armeabi-v7a-optimized-test.apk
@@ -213,6 +238,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
         with:
-          name: Hokm-${{ matrix.store }}-beta-signed
-          path: build/Hokm-*-release.*
+          name: Hokm-${{ matrix.store }}-beta-signed-arm64-v8a
+          path: build/Hokm-*-arm64-v8a-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
+        with:
+          name: Hokm-${{ matrix.store }}-beta-signed-armeabi-v7a
+          path: build/Hokm-*-armeabi-v7a-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
+        with:
+          name: Hokm-${{ matrix.store }}-beta-signed-universal
+          path: build/Hokm-*-universal-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
+        with:
+          name: Hokm-${{ matrix.store }}-beta-signed-aab
+          path: build/Hokm-*-release.aab
           if-no-files-found: error
