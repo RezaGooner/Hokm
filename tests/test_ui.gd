@@ -14,14 +14,20 @@ func _initialize() -> void:
 
 func _run() -> void:
 	if ResourceLoader.exists(CardArt.face_path(12,0)):
-		for pack in range(6):
+		for pack in CardArt.FACE_PACKS:
 			for id in range(52):
 				check(CardArt.texture_at(CardArt.face_path(id,pack)) != null,"Original face imports")
-		for i in range(12):
+		for i in CardArt.BACK_PACKS:
 			check(CardArt.texture_at(CardArt.back_path(i)) != null,"Original back imports")
-		check(CardArt.face_path(12,4,true).contains("/alternates/"),"Pack five alternate ace")
-		check(CardArt.face_path(0,4,true) == CardArt.face_path(0,4,false),"Normal card unchanged by alternate option")
-		var sample := CardArt.make_card(12,4,0,Vector2(70,98),false,false,true)
+		check(CardArt.FACE_PACKS == [0,1,2,3,5],"Only retained face packs")
+		check(CardArt.BACK_PACKS == [0,1,2,4,8,9],"Only retained backs")
+		check(CardArt.face_path(12,4,true)==CardArt.face_path(12,0),"Removed face migrates to first pack")
+		check(CardArt.back_path(11)==CardArt.back_path(0),"Removed back migrates to first back")
+		check(not ResourceLoader.exists("res://assets/cards/pack5/s01.webp"),"Removed art not imported")
+		check(not ResourceLoader.exists("res://assets/cards/alternates/pack5/s01.webp"),"Removed alternate not imported")
+		for index in [3,5,6,7,10,11]:
+			check(not ResourceLoader.exists("res://assets/cards/backs/%s.webp" % CardArt.BACK_IDS[index]),"Removed back not imported")
+		var sample := CardArt.make_card(12,5,9,Vector2(70,98),false,false)
 		check(sample.has_meta("original_card_art"),"Original image used in card control")
 		sample.free()
 	check(is_equal_approx(Motion.glide(0.0),0.0) and is_equal_approx(Motion.glide(1.0),1.0),"Animation endpoints")
@@ -70,8 +76,8 @@ func _run() -> void:
 	await process_frame
 	for i in range(5):
 		main.profile.theme_index = i
-		main.profile.face_pack = i
-		main.profile.back_index = i + 6
+		main.profile.face_pack = CardArt.FACE_PACKS[i]
+		main.profile.back_index = CardArt.BACK_PACKS[i]
 		main._show_settings()
 		await process_frame
 		check(main.current_screen == "settings", "Theme settings load")

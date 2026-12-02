@@ -21,7 +21,7 @@ func _initialize() -> void:
 	check(Rules.winning_seat([[0,11],[1,13],[2,12],[3,10]],Rules.NARAS) == 3,"Naras: off-suit two cannot win")
 	check(Appearance.face_path(12,0).ends_with("/s01.webp"), "Ace image mapping")
 	check(Appearance.face_path(11,5).ends_with("/s13.webp"), "King image mapping")
-	check(Appearance.back_path(11).ends_with("pack4_04.webp"), "Independent back mapping")
+	check(Appearance.back_path(9).ends_with("pack4_02.webp"), "Independent back mapping")
 	check(Rules.cut_event([[0,0]],13,1)==1,"First successful cut")
 	check(Rules.cut_event([[0,0],[1,14]],15,1)==2,"Higher trump overcuts")
 	check(Rules.cut_event([[0,0],[1,14]],13,1)==0,"Lower trump does not overcut")

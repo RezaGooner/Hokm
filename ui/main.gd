@@ -274,7 +274,7 @@ func _show_menu() -> void:
 	_menu_button(col,"درباره بازی و حریم خصوصی",_show_about)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۱٫۰٫۰ بتا (آزمایشی) • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۱٫۰٫۰ بتا ۲ (آزمایشی) • ساخته شده توسط رضا اسدی",14))
 	_maybe_review.call_deferred()
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
@@ -329,16 +329,14 @@ func _show_settings() -> void:
 	if not theme_status.is_empty():
 		col.add_child(_label(theme_status,15))
 	var faces: Array = []
-	for i in range(6):
+	for i in Appearance.FACE_PACKS:
 		var exists := ResourceLoader.exists(Appearance.face_path(12,i))
 		faces.append("پک %d%s" % [i+1, "" if exists else " (طرح موقت)"])
-	_select(col,"روی کارت",faces,profile.face_pack,func(i): profile.face_pack = i; profile.write_profile(); _preview.call_deferred())
-	if profile.face_pack == 4:
-		_select(col,"طرح کارت‌های ویژه پک پنجم",["اصلی","جایگزین"],1 if profile.face_alternate else 0,func(i): profile.face_alternate = i == 1; profile.write_profile(); _preview.call_deferred())
+	_select(col,"روی کارت",faces,maxi(0,Appearance.FACE_PACKS.find(profile.face_pack)),func(i): profile.face_pack = Appearance.FACE_PACKS[i]; profile.face_alternate = false; profile.write_profile(); _preview.call_deferred())
 	var backs: Array = []
-	for i in range(12):
+	for i in Appearance.BACK_PACKS:
 		backs.append("پشت کارت %d%s" % [i+1,"" if ResourceLoader.exists(Appearance.back_path(i)) else " (طرح موقت)"])
-	_select(col,"پشت کارت",backs,profile.back_index,func(i): profile.back_index = i; profile.write_profile(); _preview.call_deferred())
+	_select(col,"پشت کارت",backs,maxi(0,Appearance.BACK_PACKS.find(profile.back_index)),func(i): profile.back_index = Appearance.BACK_PACKS[i]; profile.write_profile(); _preview.call_deferred())
 	var previews := HBoxContainer.new()
 	previews.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.add_child(previews)

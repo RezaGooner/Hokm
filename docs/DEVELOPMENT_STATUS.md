@@ -1,4 +1,4 @@
-# Development status — 1.0.0-beta.1 candidate
+# Development status — 1.0.0-beta.2 candidate
 - [x] 0.12.0 native CI successful (46919063199); original card and sound archives prepared by CI.
 - [x] Offline rules, configurable scoring, ace draw, save/resume, statistics.
 - [x] Four AI policies, public inference, single-observer ISMCTS; 176-round benchmark. Further ranking improvements open.
@@ -17,6 +17,8 @@
 - [x] 0.16.0 AI-only revision: paired compatible-deal rollouts, team-aware simulation, small sampled endgame alpha-beta, root-guided ISMCTS, soft time budgets.
 - [x] 0.16.0 CI successful (46933426127, 46933426117).
 - [x] Beta.1: store-specific voluntary review reminders with persistent acknowledgement, separate full privacy disclosure and dual-store build matrix; actual desktop-rendered screenshots with captions configured.
+- [x] Beta.1 CI and screenshot capture succeeded (46934373589, 46934373583).
+- [x] Beta.2 removes 71 unwanted images (face pack 5 incl. alternates, backs 4/6/7/8/11/12), preserves original numbering and migrates removed saved selections to default. Release engine test APKs split by ARM ABI; excludes tests and build inputs; logs APK size and ABI verification.
 - [ ] Verify beta CI and actual-device AI latency, appearance, memory, animation and hotspot validation.
 - [x] Automatic reconnect across transient network loss implemented and covered by loopback tests in prior versions.
 - [ ] Confirm strength ranking on new independent seeds; validate reconnect on real devices.

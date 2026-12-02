@@ -11,6 +11,14 @@ expected |= {f"assets/cards/alternates/pack5/{s}{n:02}.webp" for s in "shdc" for
 expected.add("assets/cards/alternates/pack5/s01.webp")
 manifest = "assets/cards/manifest.json"
 expected.add(manifest)
+# Preserve original archive as the source, but never extract removed artwork.
+removed = {p for p in expected if p.startswith(("assets/cards/pack5/","assets/cards/alternates/"))}
+removed |= {f"assets/cards/backs/{backs[i]}.webp" for i in [3,5,6,7,10,11]}
+retained = expected - removed - {manifest}
+# Also remove stale imported inputs from local/incremental builds.
+for path in removed | {manifest}:
+    for suffix in ("", ".import"):
+        (root/(path+suffix)).unlink(missing_ok=True)
 if archive.is_file():
     with zipfile.ZipFile(archive) as z:
         names = [x.filename for x in z.infolist() if not x.is_dir()]
@@ -24,20 +32,21 @@ if archive.is_file():
         data = json.loads(z.read(manifest))
         if len(data.get("faces", [])) != 6 or len(data.get("backs", [])) != 12 or len(data.get("alternates", [])) != 13:
             raise SystemExit("Card manifest counts incorrect.")
-        for path in sorted(expected):
+        for path in sorted(retained):
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             with z.open(path) as src, target.open("wb") as out:
                 shutil.copyfileobj(src,out)
-elif not any((root / p).is_file() for p in expected):
+elif not any((root / p).is_file() for p in retained):
     print("::warning::Original card archive absent. Development build uses temporary cards. Upload Hokm_card_assets.zip to repository root.")
     raise SystemExit(0)
-missing = [p for p in sorted(expected) if not (root/p).is_file()]
+missing = [p for p in sorted(retained) if not (root/p).is_file()]
 if missing:
     raise SystemExit("Missing card assets: "+", ".join(missing[:10]))
-for path in sorted(expected - {manifest}):
+for path in sorted(retained):
     with (root/path).open("rb") as img:
         head=img.read(12)
         if head[:4]!=b"RIFF" or head[8:12]!=b"WEBP":
             raise SystemExit("Invalid WebP: "+path)
-print("Hokm cards: 312 faces, 12 backs, 13 alternates validated")
+assert len(retained) == 266 and len(removed) == 71
+print("Hokm cards: 260 faces, 6 backs; 71 removed images excluded")

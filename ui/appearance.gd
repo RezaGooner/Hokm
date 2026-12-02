@@ -13,7 +13,15 @@ const COLORS = [
 ]
 const FACE_COLORS = ["#fffaf0", "#ffffff", "#eee9d9", "#f7e6bf", "#e4f1f9", "#f4e9f9"]
 const BACK_COLORS = ["#274f83", "#923342", "#3c7052", "#504184", "#b17832", "#303746", "#156e80", "#a24a63", "#6a391e", "#744f90", "#17483f", "#222c66"]
+const FACE_PACKS = [0,1,2,3,5]
+const BACK_PACKS = [0,1,2,4,8,9]
 const BACK_IDS = ["pack1_01","pack1_02","pack2_01","pack2_02","pack2_03","pack2_04","pack2_05","pack2_06","pack4_01","pack4_02","pack4_03","pack4_04"]
+
+static func normalize_face(index: int) -> int:
+	return index if index in FACE_PACKS else 0
+
+static func normalize_back(index: int) -> int:
+	return index if index in BACK_PACKS else 0
 
 static func palette(index: int) -> Array:
 	var row: Array = COLORS[clampi(index, 0, 4)]
@@ -36,17 +44,13 @@ static func texture_at(path: String) -> Texture2D:
 		return load(path) as Texture2D
 	return null
 
-static func face_path(card: int, pack: int, alternate: bool = false) -> String:
+static func face_path(card: int, pack: int, _alternate: bool = false) -> String:
 	var letter: String = ["s", "h", "d", "c"][Rules.suit(card)]
 	var number := 1 if Rules.rank_of(card) == 12 else Rules.rank_of(card) + 2
-	if pack == 4 and alternate:
-		var variant := "res://assets/cards/alternates/pack5/%s%02d.webp" % [letter,number]
-		if ResourceLoader.exists(variant):
-			return variant
-	return "res://assets/cards/pack%d/%s%02d.webp" % [pack + 1, letter, number]
+	return "res://assets/cards/pack%d/%s%02d.webp" % [normalize_face(pack) + 1, letter, number]
 
 static func back_path(index: int) -> String:
-	return "res://assets/cards/backs/%s.webp" % BACK_IDS[clampi(index, 0, 11)]
+	return "res://assets/cards/backs/%s.webp" % BACK_IDS[normalize_back(index)]
 
 static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabled: bool = false, concealed: bool = false, alternate: bool = false) -> Button:
 	var b := Button.new()
@@ -57,7 +61,7 @@ static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabl
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if enabled else Control.CURSOR_ARROW
 	b.disabled = not enabled
-	var base := Color(BACK_COLORS[back]) if concealed else Color(FACE_COLORS[pack])
+	var base := Color(BACK_COLORS[normalize_back(back)]) if concealed else Color(FACE_COLORS[normalize_face(pack)])
 	var ink := Color("#fff2cf") if concealed else Color("#bc293e") if Rules.suit(card) in [1, 2] else Color("#172535")
 	var edge := Color("#d4c29a")
 	var normal := style(base, edge, 7, 2)

@@ -128,15 +128,30 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Permanent signing secrets not configured; debug APK only, not for store publication."
           fi
-      - name: Export native test APK
+      - name: Export optimized test APKs (release engine, existing debug signing)
         if: ${{ !inputs.release }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
-          godot --headless --path . --export-debug Android "build/Hokm-${STORE}-native-debug.apk" 2>&1 | tee /tmp/native-export.log
-          test -s "build/Hokm-${STORE}-native-debug.apk"
-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "build/Hokm-${STORE}-native-debug.apk"
+          cp export_presets.cfg "$RUNNER_TEMP/preset-original.cfg"
+          trap 'cp "$RUNNER_TEMP/preset-original.cfg" export_presets.cfg' EXIT
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          for abi in arm64-v8a armeabi-v7a; do
+            cp "$RUNNER_TEMP/preset-original.cfg" export_presets.cfg
+            sed -i 's|package/signed=true|package/signed=false|' export_presets.cfg
+            if [[ "$abi" == arm64-v8a ]]; then
+              sed -i 's|architectures/armeabi-v7a=true|architectures/armeabi-v7a=false|' export_presets.cfg
+            else
+              sed -i 's|architectures/arm64-v8a=true|architectures/arm64-v8a=false|' export_presets.cfg
+            fi
+            godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned-$abi.apk" 2>&1 | tee "/tmp/native-export-$abi.log"
+            test -s "$RUNNER_TEMP/unsigned-$abi.apk"
+            "$tools/zipalign" -f -P 16 4 "$RUNNER_TEMP/unsigned-$abi.apk" "$RUNNER_TEMP/aligned-$abi.apk"
+            "$tools/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "build/Hokm-${STORE}-$abi-optimized-test.apk" "$RUNNER_TEMP/aligned-$abi.apk"
+            "$tools/apksigner" verify "build/Hokm-${STORE}-$abi-optimized-test.apk"
+            python3 scripts/apk-size-report.py "build/Hokm-${STORE}-$abi-optimized-test.apk" "$abi"
+          done
       - name: Export and sign store packages
         if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
         env:
@@ -184,7 +199,20 @@ jobs:
           path: screenshots/store/*.png
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.release }}
         with:
-          name: Hokm-${{ matrix.store }}-beta-${{ (inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true')) && 'signed' || 'debug' }}
-          path: build/Hokm-*
+          name: Hokm-${{ matrix.store }}-beta-arm64-optimized-test
+          path: build/Hokm-*-arm64-v8a-optimized-test.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.release }}
+        with:
+          name: Hokm-${{ matrix.store }}-beta-arm32-optimized-test
+          path: build/Hokm-*-armeabi-v7a-optimized-test.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.release || (github.event_name == 'push' && steps.signing.outputs.ready == 'true') }}
+        with:
+          name: Hokm-${{ matrix.store }}-beta-signed
+          path: build/Hokm-*-release.*
           if-no-files-found: error

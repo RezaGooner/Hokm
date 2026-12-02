@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Rules = preload("res://core/hokm_rules.gd")
+const Appearance = preload("res://ui/appearance.gd")
 const PATH = "user://hokm_profile_v2.cfg"
 var theme_index: int = 0
 var unlocked_themes: int = 1
@@ -30,9 +31,9 @@ func load_profile() -> void:
 	unlocked_themes = (int(cfg.get_value("settings","unlocked_themes",1 | (1 << theme_index))) & 31) | 1
 	if not theme_unlocked(theme_index):
 		theme_index = 0
-	face_pack = clampi(int(cfg.get_value("settings", "face", 0)),0,5)
-	face_alternate = bool(cfg.get_value("settings","face_alternate",false))
-	back_index = clampi(int(cfg.get_value("settings", "back", 0)),0,11)
+	face_pack = Appearance.normalize_face(int(cfg.get_value("settings", "face", 0)))
+	face_alternate = false
+	back_index = Appearance.normalize_back(int(cfg.get_value("settings", "back", 0)))
 	difficulty = clampi(int(cfg.get_value("settings","difficulty",1)),0,3)
 	speed = clampi(int(cfg.get_value("settings","speed",1)),0,2)
 	sound = bool(cfg.get_value("settings","sound",true))
