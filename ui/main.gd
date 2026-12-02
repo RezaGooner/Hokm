@@ -8,6 +8,7 @@ const Profile = preload("res://core/local_profile.gd")
 const LAN = preload("res://core/lan_session.gd")
 const Ads = preload("res://core/ads_controller.gd")
 const Store = preload("res://core/store_config.gd")
+const Motion = preload("res://ui/card_motion.gd")
 const StatsChart = preload("res://ui/stats_charts.gd")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
@@ -45,6 +46,9 @@ var lan_seat: int = -1
 var lan_team_random: bool = true
 var font_family_used: String = ""
 var end_ad_attempted: bool = false
+var flight_times: Dictionary = {}
+var flight_sources: Dictionary = {}
+var flight_views: Array = []
 var collect_cards: Array = []
 var collect_team: int = -1
 var collect_started: int = 0
@@ -225,7 +229,7 @@ func _show_menu() -> void:
 	_menu_button(col,"آموزش و قوانین حکم",_show_tutorial)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۹٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۱۰٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -524,6 +528,7 @@ func _draw_board() -> void:
 	_empty(board)
 	collect_nodes = []
 	collect_origins = []
+	flight_views = []
 	var width := maxf(board.size.x,320.0)
 	var height := maxf(board.size.y,185.0)
 	var portrait := get_viewport_rect().size.y > get_viewport_rect().size.x
@@ -549,25 +554,23 @@ func _draw_board() -> void:
 		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size)
 		_position(card,positions[seat],card_size)
 		card.set_meta("table_face",true)
+		var anchor: Vector2 = positions[seat]
+		var finish := anchor*Vector2(width,height)-card_size*0.5
+		var id := int(entry[1])
+		var source: Vector2 = flight_sources.get(id,origins[seat])
+		var start := source*Vector2(width,height)-card_size*0.5
+		card.pivot_offset = card_size*0.5
 		if not collect_cards.is_empty():
 			collect_nodes.append(card)
-			var anchor: Vector2 = positions[seat]
-			collect_origins.append(anchor*Vector2(width,height)-card_size*0.5)
-		elif int(entry[1]) == animated_card:
-			var end := card.position
-			var origin: Vector2 = origins[seat]
-			card.position = end + (origin - positions[seat])*board.size
-			card.modulate.a = 0.45
-			var motion := card.create_tween().set_parallel(true)
-			var duration: float = [0.32,0.23,0.12][profile.speed]
-			motion.tween_property(card,"position",end,duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			motion.tween_property(card,"modulate:a",1.0,duration)
-			animated_card = -1
+			collect_origins.append(finish)
+		if flight_times.has(id):
+			flight_views.append({"node":card,"start":start,"end":finish,"time":int(flight_times[id]),"seat":seat})
 	if shown.is_empty():
 		var label := _label("میز حکم",16)
 		_position(label,Vector2(0.5,0.5),Vector2(130,24))
 	_draw_won_stacks(origins,panel_size,Vector2(width,height),portrait)
 	_animate_collection()
+	_animate_flights()
 
 func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
@@ -628,12 +631,17 @@ func _refresh() -> void:
 		if game.phase == "play" and game.turn == 0 and not legal.has(card):
 			button.modulate = Color(0.69,0.69,0.69,0.92)
 		cards.add_child(button)
+		button.set_meta("hand_card",card)
 		button.pressed.connect(_on_card.bind(card))
 		if deal_pending:
 			var alpha := button.modulate.a
 			button.modulate.a = 0.0
-			var animation := button.create_tween()
-			animation.tween_property(button,"modulate:a",alpha,0.15).set_delay(minf(0.3,cards.get_child_count()*0.02))
+			button.scale = Vector2(0.88,0.88)
+			button.pivot_offset = Vector2(cw,ch)*0.5
+			var animation := button.create_tween().set_parallel(true)
+			var stagger := minf(0.34,cards.get_child_count()*0.024)
+			animation.tween_property(button,"modulate:a",alpha,0.30).set_delay(stagger).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+			animation.tween_property(button,"scale",Vector2.ONE,0.36).set_delay(stagger).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	deal_pending = false
 	if game.phase == "match_over" and not _collection_locked() and not end_ad_attempted:
 		end_ad_attempted = true
@@ -660,6 +668,7 @@ func _apply_card(seat: int, card: int) -> bool:
 	if not game.play_card(seat,card):
 		return false
 	animated_card = card
+	_start_flight(card)
 	if game.history.size() > old_history:
 		_begin_collection(game.history.back())
 	_play_sound("contact1")
@@ -680,8 +689,9 @@ func _apply_card(seat: int, card: int) -> bool:
 	return true
 
 func _on_card(card: int) -> void:
-	if _collection_locked():
+	if _collection_locked() or busy or not game.legal_cards(0).has(card):
 		return
+	_capture_hand_origin(card)
 	if lan_mode:
 		net.request("card",card)
 		return
@@ -720,7 +730,7 @@ func _advance() -> void:
 			await get_tree().create_timer(0.05).timeout
 		if token != generation:
 			return
-		var delay: float = [0.8,0.45,0.18][profile.speed]
+		var delay: float = [0.82,0.53,0.32][profile.speed]
 		if game.phase == "choose_trump" and game.hakim != 0:
 			await get_tree().create_timer(delay).timeout
 			if token != generation:
@@ -908,13 +918,14 @@ func _lan_changed() -> void:
 		lan_collect_locked = bool(data.get("collecting",false))
 		if was_game and game.history.size() > old_history and lan_collect_locked:
 			_begin_collection(game.history.back())
-		elif game.history.is_empty():
+		elif game.history.is_empty() and (old_history > 0 or not was_game):
 			_reset_collection()
 		deal_pending = not was_game or game.hands[0].size() > old_count
 		var new_seen: Array = collect_cards if not collect_cards.is_empty() else game.trick
 		animated_card = -1
 		if was_game and not new_seen.is_empty() and new_seen != old_seen:
 			animated_card = int(new_seen.back()[1])
+			_start_flight(animated_card)
 			_play_sound("contact1")
 		if was_game:
 			_refresh()
@@ -932,10 +943,14 @@ func _process(delta: float) -> void:
 			collect_team = -1
 			collect_nodes = []
 			collect_origins = []
+			flight_times.clear()
+			flight_sources.clear()
+			flight_views = []
 			animated_card = -1
 			_refresh()
 		else:
 			_animate_collection()
+	_animate_flights()
 	safe_poll += delta
 	if safe_poll >= 0.35:
 		safe_poll = 0.0
@@ -1024,7 +1039,7 @@ func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, 
 		var count := clampi(int(game.tricks[team])-(1 if team == collect_team and not collect_cards.is_empty() else 0),0,7)
 		var seat := stack_seat(team)
 		var center: Vector2 = origins[seat]*dimensions
-		var stack_width := marker_w+maxi(0,count-1)*gap+25.0
+		var stack_width := marker_w+6.0*gap+25.0
 		var pos := center
 		if seat == 0:
 			pos.x -= panel_size.x*0.5+stack_width*0.5+8.0
@@ -1039,7 +1054,7 @@ func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, 
 		group.set_meta("count",count)
 		_position(group,pos/dimensions,Vector2(stack_width,marker_h+2.0))
 		if team == collect_team:
-			collect_destination = pos-Vector2(stack_width*0.5-marker_w*0.5,0)
+			collect_destination = pos-Vector2(stack_width*0.5-marker_w*0.5-minf(count,6)*gap,0)
 		for i in range(count):
 			var back := Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(marker_w,marker_h),false,true)
 			back.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1057,6 +1072,9 @@ func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, 
 		group.add_child(label)
 
 func _reset_collection() -> void:
+	flight_times.clear()
+	flight_sources.clear()
+	flight_views = []
 	collect_cards = []
 	collect_team = -1
 	collect_nodes = []
@@ -1071,7 +1089,7 @@ func _begin_collection(group: Array) -> void:
 		return
 	collect_cards = group.duplicate(true)
 	collect_team = Rules.winning_seat(group,game.trump)%2
-	collect_duration = 1.10 if lan_mode else float([1.45,1.10,0.70][profile.speed])
+	collect_duration = Motion.LAN_COLLECTION if lan_mode else Motion.collect_duration(profile.speed)
 	collect_started = Time.get_ticks_msec()
 	animated_card = -1
 
@@ -1081,16 +1099,61 @@ func _collection_progress() -> float:
 func _animate_collection() -> void:
 	if collect_cards.is_empty():
 		return
-	var t := smoothstep(0.58,1.0,_collection_progress())
+	var progress := _collection_progress()
+	# Hold the last played card on the table, then collect with a small stagger.
 	for i in range(collect_nodes.size()):
 		var card = collect_nodes[i]
 		if not is_instance_valid(card):
 			continue
 		var origin: Vector2 = collect_origins[i]
-		card.position = origin.lerp(collect_destination-card.size*0.5,t)
-		card.modulate.a = 1.0-t
-		card.scale = Vector2.ONE.lerp(Vector2(0.55,0.55),t)
+		var delay := 0.43+0.035*i
+		var local := clampf((progress-delay)/(0.96-delay),0.0,1.0)
+		var t := Motion.glide(local)
+		card.position = Motion.arc(origin,collect_destination-card.size*0.5,local,13.0)
+		card.modulate.a = 1.0-Motion.glide(clampf((local-0.72)/0.28,0.0,1.0))
+		card.scale = Vector2.ONE.lerp(Vector2(0.53,0.53),t)
+		card.rotation = (0.055 if i%2 == 0 else -0.055)*sin(PI*t)
 		card.pivot_offset = card.size*0.5
+
+func _capture_hand_origin(id: int) -> void:
+	if not is_instance_valid(cards) or not is_instance_valid(board):
+		return
+	for child in cards.get_children():
+		if child is Control and int(child.get_meta("hand_card",-1)) == id:
+			var pos: Vector2 = child.get_global_rect().get_center()-board.get_global_rect().position
+			var bounds := board.size
+			if bounds.x > 0.0 and bounds.y > 0.0:
+				flight_sources[id] = pos/bounds
+			return
+
+func _start_flight(id: int) -> void:
+	flight_times[id] = Time.get_ticks_msec()
+
+func _animate_flights() -> void:
+	if flight_views.is_empty():
+		return
+	var duration := Motion.play_duration(1 if lan_mode else profile.speed)
+	var now := Time.get_ticks_msec()
+	for entry in flight_views:
+		var card = entry["node"]
+		if not is_instance_valid(card):
+			continue
+		var t := clampf((now-int(entry["time"]))/(1000.0*duration),0.0,1.0)
+		if t >= 1.0:
+			# Collection owns the transform after a flight has landed.
+			if collect_cards.is_empty():
+				card.position = entry["end"]
+				card.scale = Vector2.ONE
+				card.rotation = 0.0
+				card.modulate.a = 1.0
+			continue
+		if not collect_cards.is_empty() and _collection_progress() >= 0.43:
+			continue
+		var s := Motion.glide(t)
+		card.position = Motion.arc(entry["start"],entry["end"],t,12.0)
+		card.scale = Vector2.ONE*lerpf(0.88,1.0,s)
+		card.rotation = sin(PI*s)*(0.07 if int(entry["seat"])%2 == 0 else -0.07)
+		card.modulate.a = lerpf(0.65,1.0,s)
 
 func _show_tutorial() -> void:
 	current_screen = "tutorial"

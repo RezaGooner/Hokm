@@ -148,5 +148,6 @@ func observation(seat: int) -> Dictionary:
 		"seat": seat, "hand": hands[seat].duplicate(), "trump": trump,
 		"trick": trick.duplicate(true), "history": history.duplicate(true),
 		"tricks": tricks.duplicate(), "scores": scores.duplicate(),
-		"hakim": hakim, "counts": hands.map(func(h): return h.size())
+		"hakim": hakim, "counts": hands.map(func(h): return h.size()),
+		"kot_points": kot_points, "hakim_kot_points": hakim_kot_points, "target": target
 	}

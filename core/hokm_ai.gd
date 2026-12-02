@@ -2,6 +2,7 @@ extends RefCounted
 const Rules = preload("res://core/hokm_rules.gd")
 var rng := RandomNumberGenerator.new()
 var sample_budget: int = 8
+var use_tree_search: bool = true
 
 func _init() -> void:
 	rng.randomize()
@@ -31,7 +32,7 @@ func choose_card(obs: Dictionary, difficulty: int) -> int:
 	var fallback := _hard(legal,trick,seat,trump,info)
 	if difficulty == 2:
 		return fallback
-	return _monte_carlo(obs,legal,info,fallback)
+	return _ismcts(obs,legal,info,fallback) if use_tree_search else _monte_carlo(obs,legal,info,fallback)
 
 func _cost(card: int, trump: int) -> float:
 	return float(Rules.rank_of(card)) + (16.0 if Rules.suit(card) == trump else 0.0)
@@ -234,8 +235,128 @@ func _rollout(obs: Dictionary, world: Array, first_card: int) -> float:
 				var winner := p%2
 				var points := 1.0
 				if taken[1-winner] == 0:
-					points = 2.0 if int(obs["hakim"])%2 == winner else 3.0
+					points = float(obs.get("kot_points",2)) if int(obs["hakim"])%2 == winner else float(obs.get("hakim_kot_points",3))
 				return (points if winner == team else -points) + 0.025*(int(taken[team])-int(taken[1-team]))
 		else:
 			p = (p+1)%4
 	return 0.025*(int(taken[team])-int(taken[1-team]))
+
+# Single-observer information-set MCTS: one shared tree indexed by public
+# action sequences; sampled hidden hands only determine legal moves in simulation.
+# Availability counts adjust exploration for actions not legal in every sample.
+func _tree_node() -> Dictionary:
+	return {"visits":0,"availability":0,"value":0.0,"children":{}}
+
+func _sim_play(state: Dictionary, card: int, trump: int) -> void:
+	var p: int = state["actor"]
+	state["hands"][p].erase(card)
+	state["trick"].append([p,card])
+	if state["trick"].size() == 4:
+		p = Rules.winning_seat(state["trick"],trump)
+		state["taken"][p%2] += 1
+		state["trick"] = []
+		state["done"] = int(state["taken"][p%2]) >= 7
+		state["actor"] = p
+	else:
+		state["actor"] = (p+1)%4
+
+func _tree_reward(state: Dictionary, obs: Dictionary, team: int) -> float:
+	var taken: Array = state["taken"]
+	var diff := float(taken[team])-float(taken[1-team])
+	if maxi(int(taken[0]),int(taken[1])) < 7:
+		return 0.1*diff/7.0
+	var winner := 0 if int(taken[0]) >= 7 else 1
+	var points := 1.0
+	if int(taken[1-winner]) == 0:
+		points = float(obs.get("kot_points",2)) if int(obs["hakim"])%2 == winner else float(obs.get("hakim_kot_points",3))
+	var scores: Array = obs["scores"]
+	var target := int(obs.get("target",7))
+	var magnitude := 0.60+0.07*minf(points,5.0)
+	if float(scores[winner])+points >= target:
+		magnitude = 1.0
+	return (magnitude if winner == team else -magnitude)+0.01*diff/7.0
+
+func _ismcts(obs: Dictionary, legal_root: Array, info: Dictionary, fallback: int) -> int:
+	var worlds: Array = []
+	for i in range(clampi(sample_budget*2,4,24)):
+		var world := sample_world(obs,info)
+		if not world.is_empty():
+			worlds.append(world)
+	if worlds.is_empty():
+		return fallback
+	var root := _tree_node()
+	var seat: int = obs["seat"]
+	var team := seat%2
+	var trump: int = obs["trump"]
+	var iterations := clampi(sample_budget*10,24,128)
+	for iteration in range(iterations):
+		var state := {"hands":worlds[rng.randi_range(0,worlds.size()-1)].duplicate(true),"trick":obs["trick"].duplicate(true),"taken":obs["tricks"].duplicate(),"actor":seat,"done":false}
+		var node := root
+		var path: Array = [node]
+		# Select/expand with only actions legal in this determinization.
+		for depth in range(52):
+			if state["done"]:
+				break
+			var actor: int = state["actor"]
+			var legal := Rules.legal_from(state["hands"][actor],state["trick"])
+			if legal.is_empty():
+				break
+			var children: Dictionary = node["children"]
+			var unvisited: Array = []
+			for value in legal:
+				var c := int(value)
+				if not children.has(c):
+					children[c] = _tree_node()
+				var candidate: Dictionary = children[c]
+				candidate["availability"] += 1
+				if int(candidate["visits"]) == 0:
+					unvisited.append(c)
+			var chosen := int(legal[0])
+			var expanded := not unvisited.is_empty()
+			if expanded:
+				chosen = int(unvisited[rng.randi_range(0,unvisited.size()-1)])
+			else:
+				var best_score := -INF
+				for value in legal:
+					var c := int(value)
+					var child: Dictionary = children[c]
+					var visits := float(child["visits"])
+					var mean := float(child["value"])/visits
+					var exploitation := mean if actor%2 == team else -mean
+					var score := exploitation+0.85*sqrt(log(maxf(1.0,float(child["availability"])))/visits)
+					if score > best_score:
+						best_score = score
+						chosen = c
+			node = children[chosen]
+			path.append(node)
+			_sim_play(state,chosen,trump)
+			if expanded:
+				break
+		# Rollout uses only the simulated acting player's legal hand and public trick.
+		for step in range(52):
+			if state["done"]:
+				break
+			var actor: int = state["actor"]
+			var legal := Rules.legal_from(state["hands"][actor],state["trick"])
+			if legal.is_empty():
+				break
+			_sim_play(state,_medium(legal,state["trick"],actor,trump),trump)
+		var reward := _tree_reward(state,obs,team)
+		for visited in path:
+			visited["visits"] += 1
+			visited["value"] += reward
+	var best := fallback
+	var best_score := -INF
+	for value in legal_root:
+		var c := int(value)
+		var child: Dictionary = root["children"].get(c,{})
+		if int(child.get("visits",0)) == 0:
+			continue
+		# Visit count is robust against high variance in rarely explored moves.
+		var score := float(child["visits"])+0.15*float(child["value"])/float(child["visits"])
+		if c == fallback:
+			score += 0.001
+		if score > best_score:
+			best_score = score
+			best = c
+	return best

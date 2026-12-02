@@ -61,10 +61,19 @@ static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabl
 	normal.content_margin_right = 3
 	normal.content_margin_top = 3
 	normal.content_margin_bottom = 3
+	normal.shadow_color = Color(0,0,0,0.30)
+	normal.shadow_size = 3
+	normal.shadow_offset = Vector2(0,2)
 	b.add_theme_stylebox_override("normal", normal)
 	b.add_theme_stylebox_override("disabled", normal)
-	b.add_theme_stylebox_override("hover", style(base.lightened(0.06), Color("#e8bf5c"), 7, 3))
-	b.add_theme_stylebox_override("pressed", style(base.darkened(0.12), Color("#e8bf5c"), 7, 3))
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = base.lightened(0.06)
+	hover.border_color = Color("#e8bf5c")
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = base.darkened(0.08)
+	pressed.border_color = Color("#e8bf5c")
+	b.add_theme_stylebox_override("hover",hover)
+	b.add_theme_stylebox_override("pressed",pressed)
 	for key in ["font_color", "font_disabled_color", "font_hover_color", "font_pressed_color"]:
 		b.add_theme_color_override(key, ink)
 	b.add_theme_font_size_override("font_size", maxi(12, int(card_size.x * 0.30)))

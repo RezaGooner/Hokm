@@ -2,6 +2,7 @@ extends Node
 
 signal changed
 const Rules = preload("res://core/hokm_rules.gd")
+const Motion = preload("res://ui/card_motion.gd")
 const AI = preload("res://core/hokm_ai.gd")
 const PORT = 37821
 const DISCOVERY_PORT = 37822
@@ -115,7 +116,7 @@ func _process(delta: float) -> void:
 			var actor: int = game.hakim if game.phase == "choose_trump" else game.turn
 			if seats[actor] == 0:
 				bot_elapsed += delta
-				if bot_elapsed >= [0.8,0.45,0.18][speed]:
+				if bot_elapsed >= [0.82,0.53,0.32][speed]:
 					bot_elapsed = 0.0
 					if game.phase == "choose_trump":
 						_apply(actor,"trump",ai.choose_trump(game.hands[actor]),revision)
@@ -393,7 +394,7 @@ func _apply(seat: int, action: String, value: int, seq: int) -> bool:
 		ok = game.play_card(seat,value)
 	if ok:
 		if game.history.size() > old_history:
-			collect_until = _now()+1.45
+			collect_until = _now()+Motion.LAN_HOLD
 		bot_elapsed = 0.0
 		_publish()
 	return ok

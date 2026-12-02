@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Motion = preload("res://ui/card_motion.gd")
 var failures: int = 0
 
 func check(ok: bool, message: String) -> void:
@@ -11,6 +12,10 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	check(is_equal_approx(Motion.glide(0.0),0.0) and is_equal_approx(Motion.glide(1.0),1.0),"Animation endpoints")
+	check(Motion.arc(Vector2.ZERO,Vector2(100,50),0.0,12.0).is_equal_approx(Vector2.ZERO),"Flight starts at origin")
+	check(Motion.arc(Vector2.ZERO,Vector2(100,50),1.0,12.0).is_equal_approx(Vector2(100,50)),"Flight ends at destination")
+	check(Motion.LAN_HOLD > Motion.LAN_COLLECTION,"Host collection lock exceeds visual duration")
 	var scene = load("res://ui/main.tscn")
 	if scene == null:
 		push_error("Main scene missing")

@@ -4,6 +4,9 @@ const AI = preload("res://core/hokm_ai.gd")
 var failures: int = 0
 var sampled: int = 0
 var attempted: int = 0
+var pro_moves: int = 0
+var pro_micros: int = 0
+var pro_max_micros: int = 0
 
 func check(ok: bool, message: String) -> void:
 	if not ok:
@@ -34,7 +37,7 @@ func _check_world(ai, obs: Dictionary) -> void:
 	all_cards.sort()
 	check(all_cards == expected,"Sample partitions unknown deck")
 
-func _round(seed_value: int, stronger: int, stronger_team: int) -> Dictionary:
+func _round(seed_value: int, stronger: int, stronger_team: int, compare_flat: bool = false) -> Dictionary:
 	var game := Rules.new()
 	var ai := AI.new()
 	ai.rng.seed = seed_value + 991
@@ -47,8 +50,15 @@ func _round(seed_value: int, stronger: int, stronger_team: int) -> Dictionary:
 		var obs := game.observation(seat)
 		if moves % 8 == 0:
 			_check_world(ai,obs)
-		var difficulty := stronger if seat%2 == stronger_team else stronger-1
+		var difficulty := 3 if compare_flat else (stronger if seat%2 == stronger_team else stronger-1)
+		ai.use_tree_search = not compare_flat or seat%2 == stronger_team
+		var began := Time.get_ticks_usec()
 		var card := ai.choose_card(obs,difficulty)
+		if difficulty == 3 and ai.use_tree_search:
+			var spent := Time.get_ticks_usec()-began
+			pro_moves += 1
+			pro_micros += spent
+			pro_max_micros = maxi(pro_max_micros,spent)
 		if not game.legal_cards(seat).has(card):
 			check(false,"Illegal AI action")
 			break
@@ -59,22 +69,23 @@ func _round(seed_value: int, stronger: int, stronger_team: int) -> Dictionary:
 
 func _initialize() -> void:
 	var output: Dictionary = {}
-	for level in range(1,4):
+	for level in range(1,5):
 		var wins := 0
 		var total := 0
 		var tricks := 0
 		var points := 0
 		# Swap team assignment on identical deck seeds to reduce deal bias.
-		for seed_value in range(12):
+		for seed_value in range(24 if level < 4 else 16):
 			for side in range(2):
-				var r := _round(seed_value+700,level,side)
+				var r := _round(seed_value+1700,mini(level,3),side,level == 4)
 				total += 1
 				wins += 1 if r["win"] else 0
 				tricks += int(r["tricks"])
 				points += int(r["points"])
-		output[str(level)+"_vs_"+str(level-1)] = {"rounds":total,"wins":wins,"win_rate":float(wins)/total,"mean_tricks":float(tricks)/total,"points":points}
+		output["ismcts_vs_flat" if level == 4 else str(level)+"_vs_"+str(level-1)] = {"rounds":total,"wins":wins,"win_rate":float(wins)/total,"mean_tricks":float(tricks)/total,"points":points}
 	check(sampled > 0 and sampled >= int(attempted*0.70),"Constrained sampling succeeds in most observed states")
 	print("Hokm AI benchmark: ",JSON.stringify(output))
+	print("Hokm professional latency ms: ",float(pro_micros)/maxi(1,pro_moves)/1000.0," mean / ",float(pro_max_micros)/1000.0," max across ",pro_moves," moves")
 	print("Hokm sampled worlds: ",sampled,"/",attempted)
 	print("Hokm AI test failures: ",failures)
 	var file := FileAccess.open("user://ai_benchmark.json",FileAccess.WRITE)
