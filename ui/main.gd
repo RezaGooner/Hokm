@@ -7,6 +7,7 @@ const Surface = preload("res://ui/table_surface.gd")
 const Profile = preload("res://core/local_profile.gd")
 const LAN = preload("res://core/lan_session.gd")
 const Ads = preload("res://core/ads_controller.gd")
+const Store = preload("res://core/store_config.gd")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
 var game := Rules.new()
@@ -60,7 +61,7 @@ func _ready() -> void:
 func _clear() -> void:
 	ads.set_banner(current_screen == "game")
 	for child in get_children():
-		if child == audio or child == net or child == ads:
+		if child == audio or child == net or child == ads or child == gate_dialog:
 			continue
 		remove_child(child)
 		child.queue_free()
@@ -144,6 +145,8 @@ func _show_menu() -> void:
 	_menu_button(col,"بازی چندنفره محلی",_enter_lan)
 	_menu_button(col,"تنظیمات",_show_settings)
 	_menu_button(col,"آمار بازی",_show_stats)
+	if Store.STORE != "debug":
+		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
 	col.add_child(_label("نسخه توسعه — بازی محلی و تبلیغات (در ساخت مجهز به SDK)",15))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
@@ -557,6 +560,8 @@ func _enter_lan() -> void:
 	_show_lan()
 
 func _exit_lan() -> void:
+	gate_action = Callable()
+	_close_gate_dialog()
 	lan_mode = false
 	net.stop()
 	lan_revision = -1
@@ -581,7 +586,7 @@ func _show_lan() -> void:
 		_select(col,"سطح ربات‌های میزبان",DIFFICULTIES,profile.difficulty,func(i): profile.difficulty = i; profile.write_profile())
 		_menu_button(col,"ساخت اتاق (۱ تا ۴ بازیکن)",_host_lan)
 		col.add_child(_label("پیوستن به اتاق",21))
-		_select(col,"جایگاه شما",["تصادفی","حریف چپ میزبان","یار میزبان","حریف راست میزبان"],lan_seat+1,func(i): lan_seat = i-1)
+		_select(col,"جایگاه شما",["تصادفی","حریف چپ میزبان","یار میزبان","حریف راست میزبان"],maxi(lan_seat,0),func(i): lan_seat = -1 if i == 0 else i)
 		var ip_field := LineEdit.new()
 		ip_field.placeholder_text = "IP میزبان، مانند 192.168.43.1"
 		ip_field.text = lan_ip
@@ -635,6 +640,8 @@ func _join_lan(ip: String) -> void:
 	_gate(func(): net.join(ip,lan_name,lan_seat))
 
 func _lan_changed() -> void:
+	if ads.pending or is_instance_valid(gate_dialog):
+		return
 	if not lan_mode:
 		return
 	if net.mode == "lost" or net.mode == "idle":
@@ -721,3 +728,7 @@ func _gate_finished(allowed: bool, result: String) -> void:
 		net.status = "ویدئو کامل نشد. برای ورود دوباره درخواست دهید."
 		gate_action = Callable()
 		_show_lan()
+
+func _open_store() -> void:
+	var url := "https://myket.ir/app/ir.rezagooner.hokm" if Store.STORE == "myket" else "https://cafebazaar.ir/app/ir.rezagooner.hokm"
+	OS.shell_open(url)

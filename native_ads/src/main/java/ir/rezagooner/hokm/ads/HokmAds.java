@@ -116,9 +116,10 @@ public final class HokmAds extends GodotPlugin {
         banner = null;
         bannerId = null;
     }
-    @UsedByGodot public void requestReward() {
+    @UsedByGodot public synchronized void requestReward() {
+        if (result.equals("loading") || result.equals("showing")) return;
+        result = "loading";
         ui.post(() -> {
-            if (result.equals("loading") || result.equals("showing")) return;
             final int epoch = ++rewardEpoch;
             Activity a = getActivity();
             rewarded = false;

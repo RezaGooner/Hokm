@@ -1,0 +1,129 @@
+name: Hokm native ads and store build
+on:
+  push:
+    paths:
+      - 'native_ads/**'
+      - 'addons/hokm_ads/**'
+      - '.github/workflows/build-native.yml'
+  workflow_dispatch:
+    inputs:
+      store:
+        description: Target store
+        type: choice
+        options: [myket, bazaar]
+        default: myket
+      enable_ads:
+        description: Embed publisher SDK app identifier (distributed in APK)
+        type: boolean
+        default: false
+      release:
+        description: Signed store APK and AAB (requires signing secrets)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GODOT_VERSION: '4.5.1'
+      STORE: ${{ inputs.store || 'myket' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Install Android SDK
+        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.1'
+      - name: Compile real Tapsell Plus Android library
+        env:
+          TAPSELL_APP_KEY: ${{ inputs.enable_ads && secrets.TAPSELL_APP_KEY || '' }}
+          ENABLE_ADS: ${{ inputs.enable_ads || false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$ENABLE_ADS" == true && -z "$TAPSELL_APP_KEY" ]]; then
+            echo "::error::Set TAPSELL_APP_KEY in repository Actions secrets first."
+            exit 1
+          fi
+          gradle -p native_ads assembleRelease --no-daemon
+          cp native_ads/build/outputs/aar/*.aar addons/hokm_ads/HokmAds.aar
+      - name: Install Godot and source template
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.tpz
+          dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dir" android/build "$HOME/.android" "$HOME/.config/godot"
+          unzip -j /tmp/templates.tpz 'templates/android_source.zip' 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d "$dir"
+          unzip -q "$dir/android_source.zip" -d android/build
+          printf '%s.stable' "$GODOT_VERSION" > android/.build_version
+          touch android/build/.gdignore
+          chmod +x android/build/gradlew
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"; fi
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > "$HOME/.config/godot/editor_settings-4.5.tres"
+      - name: Enable export plugin and select store
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '\n[editor_plugins]\nenabled=PackedStringArray("res://addons/hokm_ads/plugin.cfg")\n' >> project.godot
+          sed -i 's|gradle_build/use_gradle_build=false|gradle_build/use_gradle_build=true|' export_presets.cfg
+          printf 'extends RefCounted\nconst STORE = "%s"\n' "$STORE" > core/store_config.gd
+          godot --headless --editor --path . --import 2>&1 | tee /tmp/native-import.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/native-import.log
+      - name: Export native test APK
+        if: ${{ !inputs.release }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          godot --headless --path . --export-debug Android "build/Hokm-${STORE}-native-debug.apk" 2>&1 | tee /tmp/native-export.log
+          test -s "build/Hokm-${STORE}-native-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "build/Hokm-${STORE}-native-debug.apk"
+      - name: Export and sign store packages
+        if: ${{ inputs.release }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_B64 STOREPASS KEYALIAS KEYPASS; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing signing secret"; exit 1; fi
+          done
+          umask 077
+          ks="$RUNNER_TEMP/hokm-release.jks"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+          mkdir -p build
+          sed -i 's|package/signed=true|package/signed=false|' export_presets.cfg
+          godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.apk"
+          test -s "$RUNNER_TEMP/unsigned.apk"
+          "$ANDROID_HOME/build-tools/35.0.1/zipalign" -f -P 16 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" sign --ks "$ks" --ks-key-alias "$KEYALIAS" --ks-pass env:STOREPASS --key-pass env:KEYPASS --out "build/Hokm-${STORE}-release.apk" "$RUNNER_TEMP/aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "build/Hokm-${STORE}-release.apk"
+          sed -i '/^\[preset.0.options\]/a gradle_build/export_format=1' export_presets.cfg
+          godot --headless --path . --export-release Android "$RUNNER_TEMP/unsigned.aab"
+          test -s "$RUNNER_TEMP/unsigned.aab"
+          jarsigner -keystore "$ks" -storepass:env STOREPASS -keypass:env KEYPASS -signedjar "build/Hokm-${STORE}-release.aab" "$RUNNER_TEMP/unsigned.aab" "$KEYALIAS"
+          jarsigner -verify "build/Hokm-${STORE}-release.aab"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hokm-${{ inputs.store || 'myket' }}-native-${{ inputs.release && 'release' || 'debug' }}
+          path: build/Hokm-*
+          if-no-files-found: error

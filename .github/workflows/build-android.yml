@@ -77,6 +77,9 @@ jobs:
           timeout 240s godot --headless --path . --script res://tests/test_ai.gd 2>&1 | tee /tmp/hokm-ai.log
           grep -F "Hokm AI test failures: 0" /tmp/hokm-ai.log
           ! grep -E "SCRIPT ERROR|Parse Error" /tmp/hokm-ai.log
+          timeout 20s godot --headless --path . --script res://tests/test_ads.gd 2>&1 | tee /tmp/hokm-ads.log
+          grep -F "Hokm ads policy test failures: 0" /tmp/hokm-ads.log
+          ! grep -E "SCRIPT ERROR|Parse Error" /tmp/hokm-ads.log
           timeout 60s godot --headless --path . --script res://tests/test_lan.gd 2>&1 | tee /tmp/hokm-lan.log
           grep -F "Hokm LAN test failures: 0" /tmp/hokm-lan.log
           ! grep -E "SCRIPT ERROR|Parse Error" /tmp/hokm-lan.log
