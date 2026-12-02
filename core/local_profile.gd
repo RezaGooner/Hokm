@@ -83,7 +83,7 @@ static func restore(data: Dictionary):
 			return null
 	if data["hands"].size() != 4 or data["tricks"].size() != 2 or data["scores"].size() != 2 or data["trick"].size() > 3:
 		return null
-	if data["hakim"] not in range(4) or data["turn"] not in range(4) or data["trump"] not in range(-1,4):
+	if data["hakim"] not in range(4) or data["turn"] not in range(4) or data["trump"] not in range(-1,6):
 		return null
 	if data["target"] not in range(1,22) or data["kot_points"] not in range(1,6) or data["hakim_kot_points"] not in range(1,6):
 		return null

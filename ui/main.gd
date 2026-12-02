@@ -29,7 +29,9 @@ var status_label: Label
 var score_label: Label
 var board: Control
 var actions: HBoxContainer
-var cards: GridContainer
+var cards: Control
+var trump_dialog: PanelContainer
+var trump_choice_pending: bool = false
 var hand_scroll: ScrollContainer
 var current_screen := "intro"
 var save_error := false
@@ -99,6 +101,8 @@ func _apply_persian_font() -> void:
 	push_warning("Persian bundled font missing")
 
 func _clear() -> void:
+	trump_dialog = null
+	trump_choice_pending = false
 	if current_screen != "game":
 		_reset_collection()
 	menu_content = null
@@ -257,7 +261,7 @@ func _show_menu() -> void:
 	_menu_button(col,"درباره بازی و حریم خصوصی",_show_about)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۱۳٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۱۴٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -500,16 +504,21 @@ func _show_game() -> void:
 	trump_holder = HBoxContainer.new()
 	trump_holder.alignment = BoxContainer.ALIGNMENT_CENTER
 	trump_holder.add_theme_constant_override("separation",8)
-	root.add_child(trump_holder)
-	title_label = _label("حکم",17)
-	trump_holder.add_child(title_label)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation",16)
+	root.add_child(header)
+	header.add_child(trump_holder)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	header.add_child(info)
 	shown_trump = -2
 	score_label = _label("",17)
-	root.add_child(score_label)
+	info.add_child(score_label)
 	status_label = _label("",17)
-	root.add_child(status_label)
+	info.add_child(status_label)
 	board = Control.new()
-	board.custom_minimum_size.y = 185
+	board.custom_minimum_size.y = 155
 	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(board)
 	board.resized.connect(func(): _redraw_board.call_deferred())
@@ -520,13 +529,12 @@ func _show_game() -> void:
 	hand_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	hand_scroll.custom_minimum_size.y = 70
 	root.add_child(hand_scroll)
-	var margin := CenterContainer.new()
-	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hand_scroll.add_child(margin)
-	cards = GridContainer.new()
-	cards.add_theme_constant_override("h_separation",4)
-	cards.add_theme_constant_override("v_separation",4)
-	margin.add_child(cards)
+	hand_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cards = Control.new()
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cards.clip_contents = false
+	hand_scroll.add_child(cards)
 	var leave := _button("خروج از اتاق" if lan_mode else "ذخیره و بازگشت",36)
 	root.add_child(leave)
 	leave.pressed.connect(_leave_game)
@@ -545,6 +553,7 @@ func _resize() -> void:
 	_size_menu.call_deferred()
 	if current_screen == "game" and is_instance_valid(cards):
 		_refresh.call_deferred()
+		_center_trump_dialog.call_deferred()
 
 func _empty(node: Node) -> void:
 	for child in node.get_children():
@@ -666,16 +675,81 @@ func _update_trump_card() -> void:
 		return
 	shown_trump = game.trump
 	_empty(trump_holder)
-	var heading := _label("حکم",17)
+	var heading := _label("حکم",20)
+	heading.autowrap_mode = TextServer.AUTOWRAP_OFF
+	heading.custom_minimum_size.x = 53
 	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	trump_holder.add_child(heading)
-	if game.trump >= 0:
-		var ace := Appearance.make_card(game.trump*13+12,profile.face_pack,profile.back_index,Vector2(32,44),false,false,profile.face_alternate)
+	if game.trump in range(4):
+		var ace := Appearance.make_card(game.trump*13+12,profile.face_pack,profile.back_index,Vector2(57,77),false,false,profile.face_alternate)
 		ace.name = "TrumpAce"
 		ace.set_meta("trump_card",game.trump*13+12)
 		trump_holder.add_child(ace)
+	elif game.trump in [Rules.SARAS,Rules.NARAS]:
+		var mode := _label("سرس" if game.trump == Rules.SARAS else "نرس",22)
+		mode.autowrap_mode = TextServer.AUTOWRAP_OFF
+		mode.custom_minimum_size.x = 64
+		mode.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mode.add_theme_color_override("font_color",Color("#ffe29b"))
+		trump_holder.add_child(mode)
 	else:
 		trump_holder.add_child(_label("؟",22))
+
+func _sync_trump_dialog() -> void:
+	var wanted := game.phase == "choose_trump" and game.hakim == 0
+	if not wanted:
+		trump_choice_pending = false
+		if is_instance_valid(trump_dialog):
+			trump_dialog.queue_free()
+			trump_dialog = null
+		return
+	if trump_choice_pending or is_instance_valid(trump_dialog) or (busy and not lan_mode):
+		return
+	trump_dialog = PanelContainer.new()
+	trump_dialog.name = "TrumpDialog"
+	trump_dialog.z_index = 20
+	var frame := Appearance.style(Color("#11251f"),Color("#ffe29b"),16,2)
+	frame.set_content_margin_all(12)
+	frame.shadow_size = 12
+	frame.shadow_color = Color("#000000aa")
+	trump_dialog.add_theme_stylebox_override("panel",frame)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",8)
+	trump_dialog.add_child(col)
+	col.add_child(_label("حاکم، حکم را انتخاب کنید",20))
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation",7)
+	grid.add_theme_constant_override("v_separation",7)
+	col.add_child(grid)
+	for mode in range(6):
+		var caption: String = str(Appearance.SUIT_NAMES[mode]) if mode < 4 else ("سرس" if mode == Rules.SARAS else "نرس")
+		var choice := _button(caption,48)
+		choice.custom_minimum_size.x = 84
+		if mode < 4:
+			choice.icon = Appearance.SUIT_ICONS[mode]
+			choice.expand_icon = true
+		choice.set_meta("contract",mode)
+		grid.add_child(choice)
+		choice.pressed.connect(_choose_contract.bind(mode))
+	col.add_child(_label("سرس: آس بزرگ‌تر • نرس: ۲ بزرگ‌تر\nبدون خال حکم",14))
+	add_child(trump_dialog)
+	trump_dialog.set_anchors_preset(Control.PRESET_CENTER)
+	trump_dialog.size = Vector2(302,0)
+	_center_trump_dialog.call_deferred()
+
+func _center_trump_dialog() -> void:
+	if is_instance_valid(trump_dialog):
+		trump_dialog.position = (size-trump_dialog.size)*0.5
+
+func _choose_contract(mode: int) -> void:
+	if game.phase != "choose_trump" or game.hakim != 0 or busy or trump_choice_pending:
+		return
+	trump_choice_pending = true
+	if is_instance_valid(trump_dialog):
+		trump_dialog.queue_free()
+		trump_dialog = null
+	_on_trump(mode)
 
 func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
@@ -685,16 +759,9 @@ func _refresh() -> void:
 	_draw_board()
 	_empty(actions)
 	_empty(cards)
+	_sync_trump_dialog()
 	if game.phase == "choose_trump":
 		status_label.text = "انتخاب حکم: " + _seat_name(game.hakim)
-		if game.hakim == 0:
-			for s in range(4):
-				var button := _button(str(Appearance.SUIT_NAMES[s]),38)
-				button.icon = Appearance.SUIT_ICONS[s]
-				button.expand_icon = true
-				button.custom_minimum_size.x = 78
-				actions.add_child(button)
-				button.pressed.connect(_on_trump.bind(s))
 	elif game.phase == "play":
 		status_label.text = "نوبت: " + _seat_name(game.turn)
 		if save_error:
@@ -719,31 +786,50 @@ func _refresh() -> void:
 		history_button.pressed.connect(_show_history)
 	var viewport_size := get_viewport_rect().size
 	var portrait := viewport_size.y > viewport_size.x
-	var available := maxf(220.0,viewport_size.x-36.0)
-	cards.columns = 7 if portrait else 13
-	var cw := clampf((available-4.0*(cards.columns-1))/cards.columns,26.0,82.0)
-	if not portrait:
-		cw = minf(cw,maxf(26.0,viewport_size.y*0.13))
-	var ch := cw*1.35
+	var available := maxf(220.0,viewport_size.x-root.offset_left+root.offset_right-28.0)
 	var count: int = game.hands[0].size()
-	hand_scroll.custom_minimum_size.y = ceilf(float(maxi(count,1))/cards.columns)*(ch+4.0)+6.0
+	var cw := clampf(available/(1.0+maxi(0,count-1)*0.43),44.0,112.0 if portrait else 72.0)
+	var ch := cw*1.35
+	var step := minf(cw*0.52,maxf(0.0,(available-cw)/maxi(1,count-1)))
+	var fan_width := cw+maxi(0,count-1)*step
+	var start_x := (available+28.0-fan_width)*0.5
+	var lift := 14.0 if portrait else 10.0
+	var curve := 15.0 if portrait else 9.0
+	hand_scroll.custom_minimum_size.y = ch+lift+curve+22.0
+	cards.custom_minimum_size.y = hand_scroll.custom_minimum_size.y
 	var legal := game.legal_cards(0)
-	for c in game.hands[0]:
-		var card := int(c)
+	for index in range(count):
+		var card := int(game.hands[0][index])
 		var enabled := not busy and not _collection_locked() and legal.has(card)
 		var button := Appearance.make_card(card,profile.face_pack,profile.back_index,Vector2(cw,ch),enabled,false,profile.face_alternate)
+		var t := 0.0 if count <= 1 else 2.0*index/(count-1)-1.0
 		if game.phase == "play" and game.turn == 0 and not legal.has(card):
 			button.modulate = Color(0.69,0.69,0.69,0.92)
 		cards.add_child(button)
+		button.size = Vector2(cw,ch)
+		button.position = Vector2(start_x+index*step,8.0+lift+curve*t*t-(lift if enabled else 0.0))
+		button.pivot_offset = Vector2(cw*0.5,ch*0.85)
+		button.rotation = t*0.12
 		button.set_meta("hand_card",card)
+		button.set_meta("raised_legal",enabled)
 		button.pressed.connect(_on_card.bind(card))
+		if enabled:
+			var glow := Panel.new()
+			glow.name = "LegalGlow"
+			glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var edge := Appearance.style(Color.TRANSPARENT,Color("#ffe27d"),7,3)
+			edge.shadow_color = Color("#ffd55f99")
+			edge.shadow_size = 5
+			glow.add_theme_stylebox_override("panel",edge)
+			button.clip_contents = false
+			button.add_child(glow)
+			glow.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		if deal_pending:
 			var alpha := button.modulate.a
 			button.modulate.a = 0.0
-			button.scale = Vector2(0.88,0.88)
-			button.pivot_offset = Vector2(cw,ch)*0.5
+			button.scale = Vector2(0.92,0.92)
 			var animation := button.create_tween().set_parallel(true)
-			var stagger := minf(0.34,cards.get_child_count()*0.024)
+			var stagger := minf(0.34,index*0.024)
 			animation.tween_property(button,"modulate:a",alpha,0.30).set_delay(stagger).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 			animation.tween_property(button,"scale",Vector2.ONE,0.36).set_delay(stagger).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	deal_pending = false
@@ -1281,6 +1367,7 @@ func _show_tutorial() -> void:
 	for pair in [
 		["۱. تیم‌ها","چهار بازیکن در دو تیم دونفره؛ بازیکن روبه‌روی شما یار شماست."],
 		["۲. انتخاب حاکم","در شروع مسابقه، آس‌کشی حاکم را مشخص می‌کند. پس از پنج کارت اولیه، حاکم خال حکم را انتخاب می‌کند."],
+		["حالت‌های سرس و نرس","سرس: بدون حکم، آس قوی‌ترین. نرس: بدون حکم، ۲ قوی‌ترین و ترتیب ارزش معکوس. در هر دو، پیروی از خال شروع الزامی است و برش وجود ندارد."],
 		["۳. پخش کارت","پس از انتخاب حکم، کارت‌های باقی‌مانده در دو نوبت چهارتایی پخش می‌شوند."],
 		["۴. بازی هر دور","اگر خال شروع را دارید باید از همان خال بازی کنید. اگر ندارید، هر کارت مجاز است. بالاترین حکم یا بالاترین کارت خال شروع برنده است."],
 		["۵. شمارش دورها","هر چهار کارت یک دور است؛ کارت‌ها جمع می‌شوند و یک کارت پشت‌رو به پشته تیم برنده اضافه می‌شود. تیمی که هفت دور بگیرد دست را می‌برد."],

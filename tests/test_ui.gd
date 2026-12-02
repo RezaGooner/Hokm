@@ -140,7 +140,10 @@ func _run() -> void:
 		await process_frame
 		main._refresh()
 		await process_frame
-		check(main.cards.columns in [7,13],"Responsive hand columns")
+		check(main.cards.get_child_count() == main.game.hands[0].size(),"One fan card per hand card")
+		for hand_card in main.cards.get_children():
+			check(absf(hand_card.rotation) <= 0.13,"Gentle hand fan rotation")
+			check(hand_card.has_node("LegalGlow") == bool(hand_card.get_meta("raised_legal")),"Legal card glow matches raised state")
 		check(main.hand_scroll.size.y+2.0 >= main.hand_scroll.custom_minimum_size.y,"Hand height reserved")
 	root.size = Vector2i(640,480)
 	await process_frame

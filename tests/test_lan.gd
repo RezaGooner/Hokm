@@ -54,9 +54,10 @@ func _run() -> void:
 	var rev := host.revision
 	check(not host._apply((actor+1)%4,"trump",0,rev),"Reject non-hakim")
 	check(not host._apply(actor,"trump",0,rev-1),"Reject stale revision")
-	players[actor].request("trump",0)
+	players[actor].request("trump",5)
 	var dealt: bool = await wait_until(func(): return host.game.phase=="play" and a.view.get("phase")=="play" and b.view.get("phase")=="play" and c.view.get("phase")=="play")
 	check(dealt,"Trump request and synchronization")
+	check(host.game.trump == 5 and a.view.get("trump")==5 and b.view.get("trump")==5 and c.view.get("trump")==5,"Naras contract synchronized")
 	if not dealt:
 		quit(1)
 		return

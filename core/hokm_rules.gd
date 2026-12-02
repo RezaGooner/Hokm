@@ -3,6 +3,8 @@ extends RefCounted
 # Card IDs: suit * 13 + rank, rank 0 = 2, rank 12 = ace.
 # Seats advance counterclockwise in the UI; opposite seats are partners.
 const SUITS = ["♠", "♥", "♦", "♣"]
+const SARAS: int = 4
+const NARAS: int = 5
 const RANKS = ["2","3","4","5","6","7","8","9","10","J","Q","K","A"]
 var hands: Array = [[], [], [], []]
 var trick: Array = []
@@ -70,7 +72,7 @@ func start_round() -> void:
 	phase = "choose_trump"
 
 func choose_trump(seat: int, chosen_suit: int) -> bool:
-	if phase != "choose_trump" or seat != hakim or chosen_suit < 0 or chosen_suit > 3:
+	if phase != "choose_trump" or seat != hakim or chosen_suit < 0 or chosen_suit > NARAS:
 		return false
 	trump = chosen_suit
 	for batch in range(2):
@@ -97,6 +99,9 @@ func legal_cards(seat: int) -> Array:
 		return []
 	return legal_from(hands[seat], trick)
 
+static func strength(card: int, contract: int) -> int:
+	return 12-rank_of(card) if contract == NARAS else rank_of(card)
+
 static func winning_seat(played: Array, trump_suit: int) -> int:
 	if played.is_empty():
 		return -1
@@ -106,7 +111,7 @@ static func winning_seat(played: Array, trump_suit: int) -> int:
 	for entry in played:
 		var card := int(entry[1])
 		var card_suit := suit(card)
-		var value := rank_of(card)
+		var value := strength(card,trump_suit)
 		if card_suit == trump_suit:
 			value += 26
 		elif card_suit == lead:

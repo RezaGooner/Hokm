@@ -6,7 +6,7 @@ const Motion = preload("res://ui/card_motion.gd")
 const AI = preload("res://core/hokm_ai.gd")
 const PORT = 37821
 const DISCOVERY_PORT = 37822
-const PROTOCOL = 1
+const PROTOCOL = 2
 var peer: ENetMultiplayerPeer
 var mode: String = "idle"
 var status: String = ""

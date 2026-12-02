@@ -16,6 +16,9 @@ func _initialize() -> void:
 	check(Rules.legal_from([0,26], [[1,14]]) == [0,26], "Void suit allows discard")
 	check(Rules.winning_seat([[0,12],[1,13],[2,11],[3,25]], 1) == 3, "Trump wins")
 	check(Rules.winning_seat([[0,12],[1,25],[2,11],[3,38]], 3) == 0, "Off suit cannot win")
+	check(Rules.winning_seat([[0,12],[1,25],[2,11],[3,0]],Rules.SARAS) == 0,"Saras: highest lead wins, no cut")
+	check(Rules.winning_seat([[0,12],[1,25],[2,11],[3,0]],Rules.NARAS) == 3,"Naras: lowest lead wins")
+	check(Rules.winning_seat([[0,11],[1,13],[2,12],[3,10]],Rules.NARAS) == 3,"Naras: off-suit two cannot win")
 	check(Appearance.face_path(12,0).ends_with("/s01.webp"), "Ace image mapping")
 	check(Appearance.face_path(11,5).ends_with("/s13.webp"), "King image mapping")
 	check(Appearance.back_path(11).ends_with("pack4_04.webp"), "Independent back mapping")
@@ -25,7 +28,9 @@ func _initialize() -> void:
 		game.start_match(seed_value)
 		check(game.hands[game.hakim].size() == 5, "Hakim receives five first")
 		check(not game.choose_trump((game.hakim + 1) % 4, 0), "Non-hakim cannot select")
-		check(game.choose_trump(game.hakim, ai.choose_trump(game.hands[game.hakim])), "Trump selection")
+		check(not game.choose_trump(game.hakim,6),"Reject invalid contract")
+		var contract := Rules.SARAS if seed_value%5 == 0 else Rules.NARAS if seed_value%5 == 1 else ai.choose_trump(game.hands[game.hakim])
+		check(game.choose_trump(game.hakim, contract), "Trump selection")
 		var cards: Array = []
 		for hand in game.hands:
 			check(hand.size() == 13, "Each player receives 13")

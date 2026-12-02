@@ -12,7 +12,23 @@ func choose_trump(hand: Array) -> int:
 	for c in hand:
 		var card := int(c)
 		values[Rules.suit(card)] += 4.0 + pow(Rules.rank_of(card) / 12.0, 2.0) * 3.0
-	return values.find(values.max())
+	var strongest := int(values.find(values.max()))
+	var high := 0.0
+	var low := 0.0
+	var suit_counts := [0,0,0,0]
+	for c in hand:
+		var id := int(c)
+		suit_counts[Rules.suit(id)] += 1
+		high += pow(Rules.rank_of(id)/12.0,3.0)
+		low += pow((12-Rules.rank_of(id))/12.0,3.0)
+	# With no long suit, an unusually strong collection of high/low ranks
+	# can benefit from no-trump. Evaluate only the five visible cards.
+	if int(suit_counts.max()) <= 2:
+		if low >= 2.45 and low > high+0.65:
+			return Rules.NARAS
+		if high >= 2.45 and high > low+0.65:
+			return Rules.SARAS
+	return strongest
 
 func choose_card(obs: Dictionary, difficulty: int) -> int:
 	var hand: Array = obs["hand"]
@@ -35,7 +51,7 @@ func choose_card(obs: Dictionary, difficulty: int) -> int:
 	return _ismcts(obs,legal,info,fallback) if use_tree_search else _monte_carlo(obs,legal,info,fallback)
 
 func _cost(card: int, trump: int) -> float:
-	return float(Rules.rank_of(card)) + (16.0 if Rules.suit(card) == trump else 0.0)
+	return float(Rules.strength(card,trump)) + (16.0 if Rules.suit(card) == trump else 0.0)
 
 func _medium(legal: Array, trick: Array, seat: int, trump: int) -> int:
 	var current := Rules.winning_seat(trick,trump)
@@ -43,7 +59,7 @@ func _medium(legal: Array, trick: Array, seat: int, trump: int) -> int:
 	var best_score := -INF
 	for value in legal:
 		var card := int(value)
-		var rank := Rules.rank_of(card)
+		var rank := Rules.strength(card,trump)
 		var score := -_cost(card,trump)
 		if trick.is_empty():
 			score = float(rank) - (7.0 if Rules.suit(card) == trump else 0.0)
@@ -93,11 +109,11 @@ func _hard(legal: Array, trick: Array, seat: int, trump: int, info: Dictionary) 
 	for value in legal:
 		var card := int(value)
 		var suit := Rules.suit(card)
-		var rank := Rules.rank_of(card)
+		var rank := Rules.strength(card,trump)
 		var higher := 0
 		var trump_left := 0
 		for other in unknown:
-			if Rules.suit(int(other)) == suit and Rules.rank_of(int(other)) > rank:
+			if Rules.suit(int(other)) == suit and Rules.strength(int(other),trump) > rank:
 				higher += 1
 			if Rules.suit(int(other)) == trump:
 				trump_left += 1
