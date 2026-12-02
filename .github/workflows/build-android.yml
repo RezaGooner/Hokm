@@ -48,6 +48,8 @@ jobs:
           unzip -j /tmp/templates.tpz 'templates/android_debug.apk' 'templates/android_release.apk' 'templates/version.txt' -d "$dir"
       - uses: android-actions/setup-android@v3
         if: steps.project.outputs.ready == 'true'
+        with:
+          packages: 'platform-tools'
       - name: Configure SDK and debug signing
         if: steps.project.outputs.ready == 'true'
         shell: bash
