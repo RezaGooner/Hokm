@@ -1,13 +1,12 @@
-# Development status — 0.2.0 prototype
-- [x] Android build infrastructure proven on 0.1.0
-- [x] Offline rules and provisional AI
-- [x] Initial ace draw, configurable target/kot/hakim-kot
-- [x] Local save/resume and match statistics implementation
-- [x] Original SVG icon, robot and human avatar; five procedural themes
-- [x] Independent selectors, fallback faces and backs, actual asset lookup
-- [x] Sound setting, generated fallback and supplied WAV lookup
-- [ ] Verify 0.2.0 build and UI on device, rotation/RTL and real assets
-- [ ] Confirm redistribution rights and install the six supplied face packs, 12 backs, WAVs and fonts
-- [ ] Card motion and complete visual polish
-- [ ] Advanced AI and benchmark, LAN/hotspot, ads, final release builds and actual screenshots
-Do not use the development APK for release; debug key cache is only for test builds. First upgrade from 0.1.0 may require uninstall because the original runner used a temporary debug key.
+# Development status — 0.3.0 candidate
+- [x] Android build infrastructure, 0.2.0 build and headless tests
+- [x] Offline rules, configurable scoring, ace draw, save/resume, statistics
+- [x] SVG icon and avatars, five procedural themes, independent fallback face/back choices
+- [x] Four distinct AI policies, public card counting, constrained Monte Carlo
+- [x] Initial card slide and hand fade animations
+- [ ] Verify 0.3.0 CI, benchmark results, visual motion and performance on device
+- [ ] Larger independent tournament, more advanced search (ISMCTS if warranted)
+- [ ] Install original card packs, WAVs and fonts after licensing confirmation
+- [ ] LAN/hotspot multiplayer, reconnect/bot substitution, ads
+- [ ] Polish, signed store variants, real screenshots
+Public repo: no private keys or unconfirmed third-party assets. Debug builds only.

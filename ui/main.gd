@@ -6,7 +6,7 @@ const Appearance = preload("res://ui/appearance.gd")
 const Surface = preload("res://ui/table_surface.gd")
 const Profile = preload("res://core/local_profile.gd")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
-const DIFFICULTIES = ["آسان", "متوسط", "سخت (آزمایشی)", "حرفه‌ای (آزمایشی)"]
+const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
 var game := Rules.new()
 var ai := AI.new()
 var profile := Profile.new()
@@ -25,6 +25,8 @@ var current_screen := "intro"
 var save_error := false
 var audio: AudioStreamPlayer
 var sound_cache: Dictionary = {}
+var animated_card: int = -1
+var deal_pending: bool = false
 
 func _ready() -> void:
 	profile.load_profile()
@@ -202,6 +204,8 @@ func _start_match() -> void:
 	game.kot_points = profile.kot
 	game.hakim_kot_points = profile.hakim_kot
 	game.start_match()
+	animated_card = -1
+	deal_pending = true
 	_save_match()
 	_play_sound("shuffle")
 	_show_game()
@@ -218,6 +222,8 @@ func _resume() -> void:
 	generation += 1
 	busy = false
 	game = restored
+	animated_card = -1
+	deal_pending = false
 	difficulty = clampi(int(profile.saved.get("difficulty",profile.difficulty)),0,3)
 	_show_game()
 	_advance()
@@ -324,6 +330,17 @@ func _draw_board() -> void:
 		var seat := int(entry[0])
 		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size)
 		_position(card,positions[seat],card_size)
+		if int(entry[1]) == animated_card:
+			var end := card.position
+			var origins := [Vector2(0.5,0.87),Vector2(0.13,0.5),Vector2(0.5,0.13),Vector2(0.87,0.5)]
+			var origin: Vector2 = origins[seat]
+			card.position = end + (origin - positions[seat])*board.size
+			card.modulate.a = 0.45
+			var motion := card.create_tween().set_parallel(true)
+			var duration: float = [0.32,0.23,0.12][profile.speed]
+			motion.tween_property(card,"position",end,duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			motion.tween_property(card,"modulate:a",1.0,duration)
+			animated_card = -1
 	if shown.is_empty():
 		var label := _label("میز حکم",16)
 		_position(label,Vector2(0.5,0.5),Vector2(130,24))
@@ -370,9 +387,16 @@ func _refresh() -> void:
 			button.modulate = Color(0.69,0.69,0.69,0.92)
 		cards.add_child(button)
 		button.pressed.connect(_on_card.bind(card))
+		if deal_pending:
+			var alpha := button.modulate.a
+			button.modulate.a = 0.0
+			var animation := button.create_tween()
+			animation.tween_property(button,"modulate:a",alpha,0.15).set_delay(minf(0.3,cards.get_child_count()*0.02))
+	deal_pending = false
 
 func _on_trump(s: int) -> void:
 	if not busy and game.choose_trump(0,s):
+		deal_pending = true
 		_save_match()
 		_play_sound("shuffle")
 		_advance()
@@ -382,6 +406,7 @@ func _apply_card(seat: int, card: int) -> bool:
 	var old_hakim := game.hakim
 	if not game.play_card(seat,card):
 		return false
+	animated_card = card
 	_play_sound("contact1")
 	if old_phase == "play" and game.phase in ["round_over","match_over"]:
 		profile.rounds += 1
@@ -408,6 +433,8 @@ func _on_next() -> void:
 		_show_new()
 	elif game.phase == "round_over":
 		game.start_round()
+		animated_card = -1
+		deal_pending = true
 		_save_match()
 		_play_sound("shuffle")
 		_advance()
@@ -425,6 +452,7 @@ func _advance() -> void:
 			if token != generation:
 				return
 			game.choose_trump(game.hakim,ai.choose_trump(game.hands[game.hakim]))
+			deal_pending = true
 			_save_match()
 		elif game.phase == "play" and game.turn != 0:
 			await get_tree().create_timer(delay).timeout
@@ -439,6 +467,9 @@ func _advance() -> void:
 			break
 		_refresh()
 	if token == generation:
+		await get_tree().create_timer(0.34 if profile.speed == 0 else 0.24 if profile.speed == 1 else 0.13).timeout
+		if token != generation:
+			return
 		busy = false
 		_refresh()
 

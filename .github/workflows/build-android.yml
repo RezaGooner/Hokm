@@ -69,9 +69,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --editor --path . --import
-          godot --headless --path . --script res://tests/test_rules.gd
+          godot --headless --editor --path . --import 2>&1 | tee /tmp/hokm-import.log
+          ! grep -E "SCRIPT ERROR|Parse Error|Failed to load script" /tmp/hokm-import.log
+          timeout 240s godot --headless --path . --script res://tests/test_rules.gd 2>&1 | tee /tmp/hokm-rules.log
+          grep -F "Hokm rules test failures: 0" /tmp/hokm-rules.log
+          ! grep -E "SCRIPT ERROR|Parse Error" /tmp/hokm-rules.log
+          timeout 240s godot --headless --path . --script res://tests/test_ai.gd 2>&1 | tee /tmp/hokm-ai.log
+          grep -F "Hokm AI test failures: 0" /tmp/hokm-ai.log
+          ! grep -E "SCRIPT ERROR|Parse Error" /tmp/hokm-ai.log
           timeout 45s godot --headless --path . --script res://tests/test_ui.gd 2>&1 | tee /tmp/hokm-ui.log
+          grep -F "Hokm UI test failures: 0" /tmp/hokm-ui.log
           ! grep -E "SCRIPT ERROR|Parse Error|Hokm UI test failures: [1-9]" /tmp/hokm-ui.log
       - name: Export debug APK
         if: steps.project.outputs.ready == 'true'
