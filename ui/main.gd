@@ -8,6 +8,7 @@ const Profile = preload("res://core/local_profile.gd")
 const LAN = preload("res://core/lan_session.gd")
 const Ads = preload("res://core/ads_controller.gd")
 const Store = preload("res://core/store_config.gd")
+const StatsChart = preload("res://ui/stats_charts.gd")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
 var game := Rules.new()
@@ -43,6 +44,13 @@ var lan_ip: String = ""
 var lan_seat: int = -1
 var lan_team_random: bool = true
 var font_family_used: String = ""
+var menu_content: VBoxContainer
+var menu_scroll: ScrollContainer
+var menu_holder: CenterContainer
+var stat_grid: GridContainer
+var stats_graph_grid: GridContainer
+var safe_poll: float = 0.0
+var last_safe: Vector4 = Vector4(-1,-1,-1,-1)
 
 func _ready() -> void:
 	profile.load_profile()
@@ -68,6 +76,11 @@ func _apply_persian_font() -> void:
 	push_warning("Persian bundled font missing")
 
 func _clear() -> void:
+	menu_content = null
+	menu_scroll = null
+	menu_holder = null
+	stat_grid = null
+	stats_graph_grid = null
 	ads.set_banner(current_screen == "game")
 	for child in get_children():
 		if child == audio or child == net or child == ads or child == gate_dialog:
@@ -76,6 +89,7 @@ func _clear() -> void:
 		child.queue_free()
 	var background := Surface.new()
 	background.theme_index = profile.theme_index
+	background.is_game_table = current_screen == "game"
 	add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root = VBoxContainer.new()
@@ -116,16 +130,57 @@ func _logo(dimension: int) -> TextureRect:
 	return logo
 
 func _center_menu() -> VBoxContainer:
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroll)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_theme_constant_override("separation",9)
-	scroll.add_child(col)
-	return col
+	menu_scroll = ScrollContainer.new()
+	menu_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu_scroll.follow_focus = true
+	root.add_child(menu_scroll)
+	menu_holder = CenterContainer.new()
+	menu_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	menu_scroll.add_child(menu_holder)
+	var panel := PanelContainer.new()
+	var p := Appearance.palette(profile.theme_index)
+	var style := Appearance.style(Color(p[0],0.68),Color(p[2],0.42),18,1)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 16
+	style.content_margin_bottom = 16
+	panel.add_theme_stylebox_override("panel",style)
+	menu_holder.add_child(panel)
+	menu_content = VBoxContainer.new()
+	menu_content.add_theme_constant_override("separation",10)
+	panel.add_child(menu_content)
+	_size_menu.call_deferred()
+	return menu_content
+
+func _size_menu() -> void:
+	if not is_instance_valid(menu_content) or not is_instance_valid(menu_scroll):
+		return
+	var usable := maxf(210.0,menu_scroll.size.x-30.0)
+	var landscape := get_viewport_rect().size.x > get_viewport_rect().size.y
+	var desired := minf(usable,780.0 if current_screen == "stats" and landscape else 560.0)
+	menu_content.custom_minimum_size.x = maxf(180.0,desired-28.0)
+	if is_instance_valid(stat_grid):
+		stat_grid.columns = 4 if desired >= 680.0 else 2
+	if is_instance_valid(stats_graph_grid):
+		stats_graph_grid.columns = 2 if desired >= 680.0 else 1
+
+func _section(parent: Node, title: String) -> void:
+	var heading := _label(title,20)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	heading.add_theme_color_override("font_color",Appearance.palette(profile.theme_index)[2])
+	parent.add_child(heading)
+
+func _primary(parent: Node, title: String, callback: Callable) -> void:
+	var button := _button(title,48)
+	var p := Appearance.palette(profile.theme_index)
+	button.add_theme_stylebox_override("normal",Appearance.style(p[2],p[2],10,1))
+	button.add_theme_stylebox_override("hover",Appearance.style(Color(p[2]).lightened(0.1),p[2],10,1))
+	button.add_theme_color_override("font_color",Color("#14211e"))
+	button.add_theme_color_override("font_hover_color",Color("#14211e"))
+	parent.add_child(button)
+	button.pressed.connect(callback)
 
 func _menu_button(parent: Node, title: String, callback: Callable) -> void:
 	var button := _button(title)
@@ -133,8 +188,8 @@ func _menu_button(parent: Node, title: String, callback: Callable) -> void:
 	button.pressed.connect(callback)
 
 func _show_intro() -> void:
-	_clear()
 	current_screen = "intro"
+	_clear()
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(_logo(128))
 	root.add_child(_label("حکم",46))
@@ -147,9 +202,10 @@ func _show_menu() -> void:
 	current_screen = "menu"
 	_clear()
 	var col := _center_menu()
-	col.add_child(_logo(80))
-	col.add_child(_label("حکم",32))
-	_menu_button(col,"بازی تک‌نفره جدید",_show_new)
+	col.add_child(_logo(100))
+	col.add_child(_label("حکم",38))
+	col.add_child(_label("بازی چهار نفره ایرانی",16))
+	_primary(col,"بازی تک‌نفره جدید",_show_new)
 	if not profile.saved.is_empty():
 		_menu_button(col,"ادامه بازی ذخیره‌شده",_resume)
 	_menu_button(col,"بازی چندنفره محلی",_enter_lan)
@@ -157,12 +213,18 @@ func _show_menu() -> void:
 	_menu_button(col,"آمار بازی",_show_stats)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه توسعه — بازی محلی و تبلیغات (در ساخت مجهز به SDK)",15))
+	col.add_child(_label("نسخه ۰٫۷٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
-	parent.add_child(_label(title,17))
+	var heading := _label(title,17)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	parent.add_child(heading)
 	var choice := OptionButton.new()
-	choice.custom_minimum_size.y = 42
+	choice.custom_minimum_size.y = 46
+	choice.fit_to_longest_item = false
+	choice.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var p := Appearance.palette(profile.theme_index)
+	choice.add_theme_stylebox_override("normal",Appearance.style(Color(p[0],0.9),Color(p[2],0.55),8,1))
 	choice.add_theme_font_size_override("font_size",18)
 	for option in options:
 		choice.add_item(str(option))
@@ -176,10 +238,16 @@ func _show_new() -> void:
 	root.add_child(_label("مسابقه جدید",30))
 	var col := _center_menu()
 	_select(col,"سطح هوش مصنوعی",DIFFICULTIES,profile.difficulty,func(i): profile.difficulty = i; profile.write_profile())
-	col.add_child(_label("امتیاز پایان: %d | کوت: %d | حاکم‌کوت: %d" % [profile.target,profile.kot,profile.hakim_kot],18))
+	_section(col,"قوانین مسابقه")
+	var rules_grid := GridContainer.new()
+	rules_grid.columns = 3
+	col.add_child(rules_grid)
+	_stat_tile(rules_grid,"امتیاز پایان",str(profile.target),StatsChart.ROUND)
+	_stat_tile(rules_grid,"کوت",str(profile.kot),StatsChart.KOT)
+	_stat_tile(rules_grid,"حاکم‌کوت",str(profile.hakim_kot),StatsChart.HAKIM)
 	if not profile.saved.is_empty():
 		col.add_child(_label("شروع مسابقه جدید، بازی ذخیره‌شده قبلی را جایگزین می‌کند.",17))
-	_menu_button(col,"شروع مسابقه",_start_match)
+	_primary(col,"شروع مسابقه",_start_match)
 	_menu_button(root,"بازگشت",_show_menu)
 
 func _preview() -> void:
@@ -190,6 +258,7 @@ func _show_settings() -> void:
 	_clear()
 	root.add_child(_label("تنظیمات",30))
 	var col := _center_menu()
+	_section(col,"ظاهر بازی")
 	_select(col,"تم میز",Appearance.NAMES,profile.theme_index,func(i): profile.theme_index = i; profile.write_profile(); _preview.call_deferred())
 	var faces: Array = []
 	for i in range(6):
@@ -206,27 +275,96 @@ func _show_settings() -> void:
 	previews.add_child(Appearance.make_card(12,profile.face_pack,profile.back_index,Vector2(62,88)))
 	previews.add_child(Appearance.make_card(25,profile.face_pack,profile.back_index,Vector2(62,88)))
 	previews.add_child(Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(62,88),false,true))
+	_section(col,"صدا و سرعت")
 	_select(col,"سرعت بازی",["آرام","معمولی","سریع"],profile.speed,func(i): profile.speed = i; profile.write_profile())
 	var sound := CheckButton.new()
 	sound.text = "جلوه‌های صوتی"
 	sound.button_pressed = profile.sound
 	col.add_child(sound)
 	sound.toggled.connect(func(on): profile.sound = on; profile.write_profile())
+	_section(col,"قوانین امتیازدهی")
 	_select(col,"امتیاز پایان مسابقه",range(1,22),profile.target-1,func(i): profile.target = i+1; profile.write_profile())
 	_select(col,"امتیاز کوت",range(1,6),profile.kot-1,func(i): profile.kot = i+1; profile.write_profile())
 	_select(col,"امتیاز حاکم‌کوت",range(1,6),profile.hakim_kot-1,func(i): profile.hakim_kot = i+1; profile.write_profile())
 	col.add_child(_label("قوانین امتیازی از مسابقه جدید اعمال می‌شوند.",15))
 	_menu_button(root,"بازگشت",_show_menu)
 
+func _stat_tile(parent: Node, caption: String, value: String, tint: Color) -> void:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel",Appearance.style(Color(tint,0.11),Color(tint,0.55),12,1))
+	parent.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation",2)
+	panel.add_child(col)
+	var number := _label(value,27)
+	number.add_theme_color_override("font_color",tint)
+	col.add_child(number)
+	col.add_child(_label(caption,14))
+
+func _chart_bar(parent: Node, caption: String, value: int, maximum: int, tint: Color) -> void:
+	var line := HBoxContainer.new()
+	parent.add_child(line)
+	var heading := _label(caption,15)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	line.add_child(heading)
+	var number := _label(str(value),16)
+	number.add_theme_color_override("font_color",tint)
+	line.add_child(number)
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.min_value = 0
+	bar.max_value = maxi(1,maximum)
+	bar.value = value
+	bar.custom_minimum_size.y = 13
+	bar.add_theme_stylebox_override("background",Appearance.style(Color("#405253"),Color.TRANSPARENT,6,0))
+	bar.add_theme_stylebox_override("fill",Appearance.style(tint,Color.TRANSPARENT,6,0))
+	parent.add_child(bar)
+
 func _show_stats() -> void:
 	current_screen = "stats"
 	_clear()
+	root.add_child(_label("آمار شما",28))
 	var col := _center_menu()
-	col.add_child(_label("آمار شما",32))
-	for line in ["برد: %d" % profile.wins,"باخت: %d" % profile.losses,"دست‌های پایان‌یافته: %d" % profile.rounds,"کوت تیم شما: %d" % profile.kots,"حاکم‌کوت تیم شما: %d" % profile.hakim_kots]:
-		col.add_child(_label(line,23))
 	var total := profile.wins + profile.losses
-	col.add_child(_label("درصد برد: %.1f%%" % (100.0*profile.wins/maxi(1,total)),21))
+	stat_grid = GridContainer.new()
+	stat_grid.columns = 2
+	stat_grid.add_theme_constant_override("h_separation",8)
+	stat_grid.add_theme_constant_override("v_separation",8)
+	col.add_child(stat_grid)
+	_stat_tile(stat_grid,"برد",str(profile.wins),StatsChart.WIN)
+	_stat_tile(stat_grid,"باخت",str(profile.losses),StatsChart.LOSS)
+	_stat_tile(stat_grid,"دست‌های پایان‌یافته",str(profile.rounds),StatsChart.ROUND)
+	_stat_tile(stat_grid,"درصد برد","—" if total == 0 else "%.1f%%" % (100.0*profile.wins/total),StatsChart.KOT)
+	stats_graph_grid = GridContainer.new()
+	stats_graph_grid.columns = 1
+	stats_graph_grid.add_theme_constant_override("h_separation",12)
+	stats_graph_grid.add_theme_constant_override("v_separation",12)
+	col.add_child(stats_graph_grid)
+	var donut_col := VBoxContainer.new()
+	donut_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats_graph_grid.add_child(donut_col)
+	_section(donut_col,"نسبت برد و باخت")
+	var donut := StatsChart.new()
+	donut.wins = profile.wins
+	donut.losses = profile.losses
+	donut_col.add_child(donut)
+	donut_col.add_child(_label("سبز: برد   |   قرمز: باخت",14))
+	if total == 0:
+		donut_col.add_child(_label("هنوز مسابقه کاملی ثبت نشده است.",14))
+	var bars := VBoxContainer.new()
+	bars.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bars.add_theme_constant_override("separation",8)
+	stats_graph_grid.add_child(bars)
+	_section(bars,"نتایج مسابقات")
+	_chart_bar(bars,"برد",profile.wins,maxi(profile.wins,profile.losses),StatsChart.WIN)
+	_chart_bar(bars,"باخت",profile.losses,maxi(profile.wins,profile.losses),StatsChart.LOSS)
+	_section(bars,"عملکرد در دست‌ها")
+	_chart_bar(bars,"دست‌های پایان‌یافته",profile.rounds,profile.rounds,StatsChart.ROUND)
+	_chart_bar(bars,"کوت تیم شما",profile.kots,profile.rounds,StatsChart.KOT)
+	_chart_bar(bars,"حاکم‌کوت تیم شما",profile.hakim_kots,profile.rounds,StatsChart.HAKIM)
+	col.add_child(_label("آمار بازی تک‌نفره در این دستگاه",13))
 	_menu_button(root,"بازگشت",_show_menu)
 
 func _start_match() -> void:
@@ -312,6 +450,7 @@ func _leave_game() -> void:
 
 func _resize() -> void:
 	_reserve_banner()
+	_size_menu.call_deferred()
 	if current_screen == "game" and is_instance_valid(cards):
 		_refresh.call_deferred()
 
@@ -610,6 +749,7 @@ func _show_lan() -> void:
 	root.add_child(_label("بازی چندنفره محلی",29))
 	var col := _center_menu()
 	col.add_child(_label("همه گوشی‌ها را به یک Wi-Fi یا هات‌اسپات متصل کنید.",17))
+	_section(col,"اتصال محلی")
 	if not net.status.is_empty():
 		col.add_child(_label(net.status,18))
 	if net.mode == "idle" or net.mode == "lost":
@@ -622,7 +762,7 @@ func _show_lan() -> void:
 		name_field.text_changed.connect(func(value): lan_name = value)
 		_select(col,"سطح ربات‌های میزبان",DIFFICULTIES,profile.difficulty,func(i): profile.difficulty = i; profile.write_profile())
 		_menu_button(col,"ساخت اتاق (۱ تا ۴ بازیکن)",_host_lan)
-		col.add_child(_label("پیوستن به اتاق",21))
+		_section(col,"پیوستن به اتاق")
 		_select(col,"جایگاه شما",["تصادفی","حریف چپ میزبان","یار میزبان","حریف راست میزبان"],maxi(lan_seat,0),func(i): lan_seat = -1 if i == 0 else i)
 		var ip_field := LineEdit.new()
 		ip_field.placeholder_text = "IP میزبان، مانند 192.168.43.1"
@@ -723,12 +863,39 @@ func _lan_changed() -> void:
 		return
 	_show_lan()
 
+func _process(delta: float) -> void:
+	safe_poll += delta
+	if safe_poll >= 0.35:
+		safe_poll = 0.0
+		_reserve_banner()
+
 func _reserve_banner() -> void:
 	if not is_instance_valid(root):
 		return
-	var pixels := ads.banner_height()
-	var window_height := maxf(1.0,float(get_window().size.y))
-	root.offset_bottom = -12.0 - pixels*get_viewport_rect().size.y/window_height
+	var vp := get_viewport_rect().size
+	var window_size := Vector2(get_window().size)
+	var factor := Vector2(vp.x/maxf(1.0,window_size.x),vp.y/maxf(1.0,window_size.y))
+	var inset := Vector4(12,12,12,12)
+	if OS.get_name() == "Android":
+		var safe := DisplayServer.get_display_safe_area()
+		var screen_size := Vector2(DisplayServer.screen_get_size())
+		if safe.size.x > 0 and safe.size.y > 0 and screen_size.x > 0 and screen_size.y > 0:
+			var physical_to_view := Vector2(vp.x/screen_size.x,vp.y/screen_size.y)
+			inset.x += maxf(0.0,safe.position.x*physical_to_view.x)
+			inset.y += maxf(0.0,safe.position.y*physical_to_view.y)
+			inset.z += maxf(0.0,(screen_size.x-safe.end.x)*physical_to_view.x)
+			inset.w += maxf(0.0,(screen_size.y-safe.end.y)*physical_to_view.y)
+		# Protect navigation overlays even when OEMs report an edge-to-edge safe rectangle.
+		inset.y = maxf(inset.y,30.0)
+		inset.w = maxf(inset.w,30.0)
+	inset.w += ads.banner_height()*factor.y
+	if inset != last_safe or root.offset_bottom != -inset.w:
+		last_safe = inset
+		root.offset_left = inset.x
+		root.offset_top = inset.y
+		root.offset_right = -inset.z
+		root.offset_bottom = -inset.w
+		_size_menu.call_deferred()
 
 func _gate(action: Callable) -> void:
 	if ads.pending or is_instance_valid(gate_dialog):

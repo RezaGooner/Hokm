@@ -35,6 +35,26 @@ func _run() -> void:
 	main._show_stats()
 	await process_frame
 	check(main.current_screen == "stats", "Statistics load")
+	check(main.stat_grid.get_child_count() == 4,"Four statistic tiles")
+	check(main.stats_graph_grid.get_child_count() == 2,"Two chart sections")
+	main._show_new()
+	await process_frame
+	check(main.current_screen == "new","New game page")
+	main._enter_lan()
+	await process_frame
+	check(main.current_screen == "lan","LAN page")
+	main._exit_lan()
+	await process_frame
+	main._show_stats()
+	for dims in [Vector2i(640,1280),Vector2i(960,480)]:
+		root.size = dims
+		await process_frame
+		await process_frame
+		check(main.menu_scroll != null,"Responsive scroll")
+		check(main.menu_content.custom_minimum_size.x > 0,"Responsive content width")
+		check(main.root.offset_bottom < 0,"Bottom safe margin")
+	root.size = Vector2i(640,480)
+	await process_frame
 	main.profile.sound = false
 	main.profile.speed = 2
 	main._start_match()

@@ -2,6 +2,7 @@ extends Control
 
 const Appearance = preload("res://ui/appearance.gd")
 var theme_index: int = 0
+var is_game_table: bool = true
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -49,5 +50,6 @@ func _draw() -> void:
 			for y in range(54, int(size.y)-46, 26):
 				for x in [28.0, size.x-28.0]:
 					draw_circle(Vector2(x,y), 3, Color(trim,0.38))
-	var center := size / 2.0
-	draw_arc(center, minf(size.x,size.y)*0.27, 0.0, TAU, 64, Color(trim,0.15), 1.5, true)
+	if is_game_table:
+		var center := size / 2.0
+		draw_arc(center, minf(size.x,size.y)*0.27, 0.0, TAU, 64, Color(trim,0.15), 1.5, true)
