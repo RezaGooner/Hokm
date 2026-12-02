@@ -1,0 +1,1 @@
+-keep class ir.rezagooner.hokm.ads.HokmAds { *; }

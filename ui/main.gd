@@ -6,6 +6,7 @@ const Appearance = preload("res://ui/appearance.gd")
 const Surface = preload("res://ui/table_surface.gd")
 const Profile = preload("res://core/local_profile.gd")
 const LAN = preload("res://core/lan_session.gd")
+const Ads = preload("res://core/ads_controller.gd")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
 var game := Rules.new()
@@ -29,6 +30,9 @@ var sound_cache: Dictionary = {}
 var animated_card: int = -1
 var deal_pending: bool = false
 var net := LAN.new()
+var ads := Ads.new()
+var gate_action: Callable
+var gate_dialog: ConfirmationDialog
 var lan_mode: bool = false
 var lan_revision: int = -1
 var lan_names: Array = []
@@ -41,6 +45,8 @@ var lan_team_random: bool = true
 func _ready() -> void:
 	profile.load_profile()
 	add_child(net)
+	add_child(ads)
+	ads.gate_finished.connect(_gate_finished)
 	net.changed.connect(_lan_changed)
 	var font_path := "res://assets/fonts/BYekan+.ttf"
 	if ResourceLoader.exists(font_path):
@@ -52,8 +58,9 @@ func _ready() -> void:
 	_show_intro()
 
 func _clear() -> void:
+	ads.set_banner(current_screen == "game")
 	for child in get_children():
-		if child == audio or child == net:
+		if child == audio or child == net or child == ads:
 			continue
 		remove_child(child)
 		child.queue_free()
@@ -64,6 +71,7 @@ func _clear() -> void:
 	root = VBoxContainer.new()
 	add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE, 14)
+	_reserve_banner()
 	root.add_theme_constant_override("separation", 6)
 
 func _label(value: String, font_size: int = 20) -> Label:
@@ -136,7 +144,7 @@ func _show_menu() -> void:
 	_menu_button(col,"بازی چندنفره محلی",_enter_lan)
 	_menu_button(col,"تنظیمات",_show_settings)
 	_menu_button(col,"آمار بازی",_show_stats)
-	col.add_child(_label("نسخه توسعه — شبکه محلی آزمایشی، تبلیغات هنوز فعال نیستند.",15))
+	col.add_child(_label("نسخه توسعه — بازی محلی و تبلیغات (در ساخت مجهز به SDK)",15))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	parent.add_child(_label(title,17))
@@ -287,6 +295,7 @@ func _leave_game() -> void:
 	_show_menu()
 
 func _resize() -> void:
+	_reserve_banner()
 	if current_screen == "game" and is_instance_valid(cards):
 		_refresh.call_deferred()
 
@@ -388,7 +397,7 @@ func _refresh() -> void:
 		var winner := 0 if game.tricks[0] == 7 else 1
 		status_label.text = ("برد شما" if winner == 0 else "برد حریف") + (" — پایان مسابقه" if game.phase == "match_over" else " — پایان دست")
 		if not lan_mode or net.mode == "host":
-			var button := _button("مسابقه جدید" if game.phase == "match_over" else "دست بعدی",38)
+			var button := _button(("پایان اتاق" if lan_mode else "مسابقه جدید") if game.phase == "match_over" else "دست بعدی",38)
 			actions.add_child(button)
 			button.pressed.connect(_on_next)
 		else:
@@ -457,7 +466,10 @@ func _on_card(card: int) -> void:
 
 func _on_next() -> void:
 	if lan_mode:
-		net.next_round()
+		if game.phase == "match_over":
+			_exit_lan()
+		else:
+			net.next_round()
 		return
 	if game.phase == "match_over":
 		_show_new()
@@ -604,6 +616,9 @@ func _show_lan() -> void:
 	_menu_button(root,"بازگشت / قطع اتصال",_exit_lan)
 
 func _host_lan() -> void:
+	_gate(_host_after_gate)
+
+func _host_after_gate() -> void:
 	net.difficulty = profile.difficulty
 	net.speed = profile.speed
 	net.target = profile.target
@@ -612,8 +627,12 @@ func _host_lan() -> void:
 	net.host(lan_name)
 
 func _join_lan(ip: String) -> void:
+	if not ip.is_valid_ip_address():
+		net.status = "نشانی IP معتبر وارد کنید."
+		_show_lan()
+		return
 	lan_ip = ip
-	net.join(ip,lan_name,lan_seat)
+	_gate(func(): net.join(ip,lan_name,lan_seat))
 
 func _lan_changed() -> void:
 	if not lan_mode:
@@ -659,3 +678,46 @@ func _lan_changed() -> void:
 			_show_game()
 		return
 	_show_lan()
+
+func _reserve_banner() -> void:
+	if not is_instance_valid(root):
+		return
+	var pixels := ads.banner_height()
+	var window_height := maxf(1.0,float(get_window().size.y))
+	root.offset_bottom = -14.0 - pixels*get_viewport_rect().size.y/window_height
+
+func _gate(action: Callable) -> void:
+	if ads.pending or is_instance_valid(gate_dialog):
+		return
+	gate_action = action
+	if not ads.available():
+		ads.begin_gate()
+		return
+	gate_dialog = ConfirmationDialog.new()
+	gate_dialog.title = "ورود به بازی محلی"
+	gate_dialog.dialog_text = "برای ورود، ویدئوی تبلیغاتی را تماشا کنید. اگر تبلیغ در دسترس نباشد، ورود آزاد است. می‌توانید به منو برگردید."
+	gate_dialog.ok_button_text = "تماشای ویدئو و ادامه"
+	gate_dialog.cancel_button_text = "انصراف"
+	add_child(gate_dialog)
+	gate_dialog.confirmed.connect(func(): _close_gate_dialog(); ads.begin_gate())
+	gate_dialog.canceled.connect(func(): _close_gate_dialog(); gate_action = Callable())
+	gate_dialog.popup_centered()
+
+func _close_gate_dialog() -> void:
+	if is_instance_valid(gate_dialog):
+		gate_dialog.queue_free()
+	gate_dialog = null
+
+func _gate_finished(allowed: bool, result: String) -> void:
+	if not lan_mode or current_screen != "lan":
+		gate_action = Callable()
+		return
+	if allowed:
+		var action := gate_action
+		gate_action = Callable()
+		if action.is_valid():
+			action.call()
+	elif result == "closed_early":
+		net.status = "ویدئو کامل نشد. برای ورود دوباره درخواست دهید."
+		gate_action = Callable()
+		_show_lan()

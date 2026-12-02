@@ -1,0 +1,19 @@
+plugins { id 'com.android.library' version '8.7.3' }
+android {
+    namespace 'ir.rezagooner.hokm.ads'
+    compileSdk 35
+    defaultConfig {
+        minSdk 23
+        def sdkKey = System.getenv('TAPSELL_APP_KEY') ?: ''
+        if (!(sdkKey ==~ /[A-Za-z0-9._-]*/)) throw new GradleException('Invalid SDK key format')
+        buildConfigField 'String', 'TAPSELL_APP_KEY', '"' + sdkKey + '"'
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    compileOnly 'org.godotengine:godot:4.5.1.stable'
+    implementation 'ir.tapsell.plus:tapsell-plus-sdk-android:2.3.3'
+    implementation 'androidx.annotation:annotation:1.9.1'
+}
