@@ -37,6 +37,11 @@ var desired_seat: int = -1
 var sent_hello: bool = false
 var connect_deadline: float = 0.0
 var bot_elapsed: float = 0.0
+var collect_until: float = 0.0
+var auto_reconnect: bool = true
+var reconnect_left: int = 0
+var retry_at: float = 0.0
+var previously_joined: bool = false
 var discovery: PacketPeerUDP
 var announcer: PacketPeerUDP
 var rooms: Dictionary = {}
@@ -49,6 +54,13 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_tick_discovery(delta)
 	if peer == null:
+		if mode == "lost" and auto_reconnect and reconnect_left > 0 and _now() >= retry_at:
+			reconnect_left -= 1
+			var remaining := reconnect_left
+			var result := reconnect()
+			reconnect_left = remaining
+			if result != OK:
+				retry_at = _now()+2.0
 		return
 	peer.poll()
 	if peer == null:
@@ -94,6 +106,11 @@ func _process(delta: float) -> void:
 			if _now()-float(last_seen[id]) > 6.0:
 				_peer_disconnected(int(id))
 				peer.disconnect_peer(int(id),true)
+		if collect_until > 0.0:
+			if _now() < collect_until:
+				return
+			collect_until = 0.0
+			_publish()
 		if started and game != null and game.phase in ["choose_trump","play"]:
 			var actor: int = game.hakim if game.phase == "choose_trump" else game.turn
 			if seats[actor] == 0:
@@ -191,17 +208,25 @@ func stop(clear_identity: bool = true) -> void:
 	tokens = ["","","",""]
 	sent_hello = false
 	bot_elapsed = 0.0
+	collect_until = 0.0
 	if clear_identity:
+		reconnect_left = 0
+		previously_joined = false
 		address = ""
 		token = ""
 
-func _client_lost(message: String) -> void:
+func _client_lost(message: String, retry: bool = true) -> void:
 	if peer != null:
 		peer.close()
 		peer = null
 	mode = "lost"
 	local_seat = -1
 	status = message
+	if retry and auto_reconnect and previously_joined and reconnect_left > 0:
+		retry_at = _now()+2.0
+		status += " — تلاش خودکار برای اتصال مجدد"
+	else:
+		reconnect_left = 0
 	changed.emit()
 
 func _clean_name(label: String, fallback: String) -> String:
@@ -301,6 +326,8 @@ func _client_message(data: Dictionary) -> void:
 	match data.get("kind"):
 		"welcome":
 			local_seat = int(data.get("seat",-1))
+			previously_joined = true
+			reconnect_left = 3
 			status = "متصل شدید."
 			changed.emit()
 		"lobby":
@@ -316,7 +343,7 @@ func _client_message(data: Dictionary) -> void:
 					status = ""
 					changed.emit()
 		"error":
-			_client_lost(str(data.get("message","خطای اتصال")))
+			_client_lost(str(data.get("message","خطای اتصال")),false)
 
 func start_match() -> bool:
 	if mode != "host" or started:
@@ -332,7 +359,7 @@ func start_match() -> bool:
 	return true
 
 func next_round() -> bool:
-	if mode != "host" or not started:
+	if mode != "host" or not started or collect_until > 0.0:
 		return false
 	if game.phase == "round_over":
 		game.start_round()
@@ -345,7 +372,7 @@ func next_round() -> bool:
 	return true
 
 func request(action: String, value: int) -> bool:
-	if not started or local_seat < 0:
+	if not started or local_seat < 0 or bool(view.get("collecting",false)):
 		return false
 	if mode == "host":
 		return _apply(0,action,value,revision)
@@ -355,14 +382,17 @@ func request(action: String, value: int) -> bool:
 	return false
 
 func _apply(seat: int, action: String, value: int, seq: int) -> bool:
-	if not started or game == null or seq != revision or seat not in range(4):
+	if not started or game == null or seq != revision or seat not in range(4) or collect_until > 0.0:
 		return false
 	var ok := false
+	var old_history: int = game.history.size()
 	if action == "trump":
 		ok = game.choose_trump(seat,value)
 	elif action == "card" and value in range(52):
 		ok = game.play_card(seat,value)
 	if ok:
+		if game.history.size() > old_history:
+			collect_until = _now()+1.45
 		bot_elapsed = 0.0
 		_publish()
 	return ok
@@ -395,7 +425,7 @@ func _snapshot(seat: int) -> Dictionary:
 	for group in game.history:
 		history.append(_rotate_group(group,seat))
 	var team := seat%2
-	return {"revision":revision,"hand":game.hands[seat].duplicate(),"counts":counts,"names":local_names,"humans":humans,"trick":_rotate_group(game.trick,seat),"history":history,"tricks":[game.tricks[team],game.tricks[1-team]],"scores":[game.scores[team],game.scores[1-team]],"hakim":posmod(game.hakim-seat,4),"turn":posmod(game.turn-seat,4),"trump":game.trump,"phase":game.phase,"target":game.target,"kot":game.kot_points,"hakim_kot":game.hakim_kot_points}
+	return {"revision":revision,"collecting":collect_until > 0.0,"hand":game.hands[seat].duplicate(),"counts":counts,"names":local_names,"humans":humans,"trick":_rotate_group(game.trick,seat),"history":history,"tricks":[game.tricks[team],game.tricks[1-team]],"scores":[game.scores[team],game.scores[1-team]],"hakim":posmod(game.hakim-seat,4),"turn":posmod(game.turn-seat,4),"trump":game.trump,"phase":game.phase,"target":game.target,"kot":game.kot_points,"hakim_kot":game.hakim_kot_points}
 
 func _rotate_group(group: Array, seat: int) -> Array:
 	var result: Array = []

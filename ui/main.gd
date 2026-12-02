@@ -45,6 +45,14 @@ var lan_seat: int = -1
 var lan_team_random: bool = true
 var font_family_used: String = ""
 var end_ad_attempted: bool = false
+var collect_cards: Array = []
+var collect_team: int = -1
+var collect_started: int = 0
+var collect_duration: float = 1.10
+var collect_nodes: Array = []
+var collect_origins: Array = []
+var collect_destination := Vector2.ZERO
+var lan_collect_locked: bool = false
 var menu_content: VBoxContainer
 var menu_scroll: ScrollContainer
 var menu_holder: CenterContainer
@@ -77,6 +85,8 @@ func _apply_persian_font() -> void:
 	push_warning("Persian bundled font missing")
 
 func _clear() -> void:
+	if current_screen != "game":
+		_reset_collection()
 	menu_content = null
 	menu_scroll = null
 	menu_holder = null
@@ -212,9 +222,10 @@ func _show_menu() -> void:
 	_menu_button(col,"بازی چندنفره محلی",_enter_lan)
 	_menu_button(col,"تنظیمات",_show_settings)
 	_menu_button(col,"آمار بازی",_show_stats)
+	_menu_button(col,"آموزش و قوانین حکم",_show_tutorial)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۸٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۹٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -369,6 +380,7 @@ func _show_stats() -> void:
 	_menu_button(root,"بازگشت",_show_menu)
 
 func _start_match() -> void:
+	_reset_collection()
 	end_ad_attempted = false
 	generation += 1
 	busy = false
@@ -386,6 +398,7 @@ func _start_match() -> void:
 	_advance()
 
 func _resume() -> void:
+	_reset_collection()
 	end_ad_attempted = false
 	var restored = Profile.restore(profile.saved)
 	if restored == null:
@@ -509,6 +522,8 @@ func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 
 func _draw_board() -> void:
 	_empty(board)
+	collect_nodes = []
+	collect_origins = []
 	var width := maxf(board.size.x,320.0)
 	var height := maxf(board.size.y,185.0)
 	var portrait := get_viewport_rect().size.y > get_viewport_rect().size.x
@@ -520,9 +535,7 @@ func _draw_board() -> void:
 	var origins: Array = [Vector2(0.5,0.5+dy/height),Vector2(0.5-dx/width,0.5),Vector2(0.5,0.5-dy/height),Vector2(0.5+dx/width,0.5)]
 	for seat in [2,1,3,0]:
 		_seat_panel(seat,origins[seat],panel_size)
-	var shown: Array = game.trick
-	if shown.is_empty() and not game.history.is_empty():
-		shown = game.history.back()
+	var shown: Array = collect_cards if not collect_cards.is_empty() else game.trick
 	var positions: Array = []
 	if portrait:
 		var x := (card_size.x+8.0)*0.5/width
@@ -535,7 +548,12 @@ func _draw_board() -> void:
 		var seat := int(entry[0])
 		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size)
 		_position(card,positions[seat],card_size)
-		if int(entry[1]) == animated_card:
+		card.set_meta("table_face",true)
+		if not collect_cards.is_empty():
+			collect_nodes.append(card)
+			var anchor: Vector2 = positions[seat]
+			collect_origins.append(anchor*Vector2(width,height)-card_size*0.5)
+		elif int(entry[1]) == animated_card:
 			var end := card.position
 			var origin: Vector2 = origins[seat]
 			card.position = end + (origin - positions[seat])*board.size
@@ -549,6 +567,7 @@ func _draw_board() -> void:
 		var label := _label("میز حکم",16)
 		_position(label,Vector2(0.5,0.5),Vector2(130,24))
 	_draw_won_stacks(origins,panel_size,Vector2(width,height),portrait)
+	_animate_collection()
 
 func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
@@ -582,6 +601,15 @@ func _refresh() -> void:
 			button.pressed.connect(_on_next)
 		else:
 			status_label.text += " — منتظر میزبان"
+	if _collection_locked():
+		status_label.text = "دست برنده شد — جمع کردن کارت‌ها"
+		for child in actions.get_children():
+			if child is Button:
+				child.disabled = true
+	elif game.phase in ["play","round_over","match_over"]:
+		var history_button := _button("کارت‌های بازی‌شده",34)
+		actions.add_child(history_button)
+		history_button.pressed.connect(_show_history)
 	var viewport_size := get_viewport_rect().size
 	var portrait := viewport_size.y > viewport_size.x
 	var available := maxf(220.0,viewport_size.x-36.0)
@@ -595,7 +623,7 @@ func _refresh() -> void:
 	var legal := game.legal_cards(0)
 	for c in game.hands[0]:
 		var card := int(c)
-		var enabled := not busy and legal.has(card)
+		var enabled := not busy and not _collection_locked() and legal.has(card)
 		var button := Appearance.make_card(card,profile.face_pack,profile.back_index,Vector2(cw,ch),enabled)
 		if game.phase == "play" and game.turn == 0 and not legal.has(card):
 			button.modulate = Color(0.69,0.69,0.69,0.92)
@@ -607,7 +635,7 @@ func _refresh() -> void:
 			var animation := button.create_tween()
 			animation.tween_property(button,"modulate:a",alpha,0.15).set_delay(minf(0.3,cards.get_child_count()*0.02))
 	deal_pending = false
-	if game.phase == "match_over" and not end_ad_attempted:
+	if game.phase == "match_over" and not _collection_locked() and not end_ad_attempted:
 		end_ad_attempted = true
 		_request_end_ad.call_deferred()
 
@@ -628,9 +656,12 @@ func _on_trump(s: int) -> void:
 func _apply_card(seat: int, card: int) -> bool:
 	var old_phase := game.phase
 	var old_hakim := game.hakim
+	var old_history := game.history.size()
 	if not game.play_card(seat,card):
 		return false
 	animated_card = card
+	if game.history.size() > old_history:
+		_begin_collection(game.history.back())
 	_play_sound("contact1")
 	if old_phase == "play" and game.phase in ["round_over","match_over"]:
 		profile.rounds += 1
@@ -649,6 +680,8 @@ func _apply_card(seat: int, card: int) -> bool:
 	return true
 
 func _on_card(card: int) -> void:
+	if _collection_locked():
+		return
 	if lan_mode:
 		net.request("card",card)
 		return
@@ -656,6 +689,8 @@ func _on_card(card: int) -> void:
 		_advance()
 
 func _on_next() -> void:
+	if _collection_locked():
+		return
 	if game.phase == "match_over":
 		ads.cancel_interstitial()
 	if lan_mode:
@@ -681,6 +716,10 @@ func _advance() -> void:
 	busy = true
 	_refresh()
 	while current_screen == "game" and token == generation:
+		while _collection_locked() and token == generation:
+			await get_tree().create_timer(0.05).timeout
+		if token != generation:
+			return
 		var delay: float = [0.8,0.45,0.18][profile.speed]
 		if game.phase == "choose_trump" and game.hakim != 0:
 			await get_tree().create_timer(delay).timeout
@@ -741,6 +780,7 @@ func _seat_name(seat: int) -> String:
 	return str(NAMES[seat])
 
 func _enter_lan() -> void:
+	_reset_collection()
 	end_ad_attempted = false
 	generation += 1
 	busy = false
@@ -849,6 +889,7 @@ func _lan_changed() -> void:
 			return
 		var was_game := current_screen == "game"
 		var old_count: int = game.hands[0].size()
+		var old_history: int = game.history.size() if was_game else 0
 		var old_seen: Array = game.trick.duplicate(true)
 		if old_seen.is_empty() and not game.history.is_empty():
 			old_seen = game.history.back().duplicate(true)
@@ -864,10 +905,13 @@ func _lan_changed() -> void:
 		lan_names = data["names"].duplicate()
 		lan_humans = data["humans"].duplicate()
 		lan_revision = rev
+		lan_collect_locked = bool(data.get("collecting",false))
+		if was_game and game.history.size() > old_history and lan_collect_locked:
+			_begin_collection(game.history.back())
+		elif game.history.is_empty():
+			_reset_collection()
 		deal_pending = not was_game or game.hands[0].size() > old_count
-		var new_seen: Array = game.trick
-		if new_seen.is_empty() and not game.history.is_empty():
-			new_seen = game.history.back()
+		var new_seen: Array = collect_cards if not collect_cards.is_empty() else game.trick
 		animated_card = -1
 		if was_game and not new_seen.is_empty() and new_seen != old_seen:
 			animated_card = int(new_seen.back()[1])
@@ -880,6 +924,18 @@ func _lan_changed() -> void:
 	_show_lan()
 
 func _process(delta: float) -> void:
+	if not collect_cards.is_empty():
+		if current_screen != "game":
+			_reset_collection()
+		elif _collection_progress() >= 1.0:
+			collect_cards = []
+			collect_team = -1
+			collect_nodes = []
+			collect_origins = []
+			animated_card = -1
+			_refresh()
+		else:
+			_animate_collection()
 	safe_poll += delta
 	if safe_poll >= 0.35:
 		safe_poll = 0.0
@@ -965,7 +1021,7 @@ func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, 
 	var marker_h := marker_w*1.35
 	var gap := marker_w*0.38
 	for team in range(2):
-		var count := clampi(int(game.tricks[team]),0,7)
+		var count := clampi(int(game.tricks[team])-(1 if team == collect_team and not collect_cards.is_empty() else 0),0,7)
 		var seat := stack_seat(team)
 		var center: Vector2 = origins[seat]*dimensions
 		var stack_width := marker_w+maxi(0,count-1)*gap+25.0
@@ -982,6 +1038,8 @@ func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, 
 		group.set_meta("seat",seat)
 		group.set_meta("count",count)
 		_position(group,pos/dimensions,Vector2(stack_width,marker_h+2.0))
+		if team == collect_team:
+			collect_destination = pos-Vector2(stack_width*0.5-marker_w*0.5,0)
 		for i in range(count):
 			var back := Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(marker_w,marker_h),false,true)
 			back.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -997,3 +1055,96 @@ func _draw_won_stacks(origins: Array, panel_size: Vector2, dimensions: Vector2, 
 		label.size = Vector2(23.0,marker_h)
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		group.add_child(label)
+
+func _reset_collection() -> void:
+	collect_cards = []
+	collect_team = -1
+	collect_nodes = []
+	collect_origins = []
+	lan_collect_locked = false
+
+func _collection_locked() -> bool:
+	return not collect_cards.is_empty() or (lan_mode and lan_collect_locked)
+
+func _begin_collection(group: Array) -> void:
+	if group.size() != 4:
+		return
+	collect_cards = group.duplicate(true)
+	collect_team = Rules.winning_seat(group,game.trump)%2
+	collect_duration = 1.10 if lan_mode else float([1.45,1.10,0.70][profile.speed])
+	collect_started = Time.get_ticks_msec()
+	animated_card = -1
+
+func _collection_progress() -> float:
+	return clampf((Time.get_ticks_msec()-collect_started)/(1000.0*collect_duration),0.0,1.0)
+
+func _animate_collection() -> void:
+	if collect_cards.is_empty():
+		return
+	var t := smoothstep(0.58,1.0,_collection_progress())
+	for i in range(collect_nodes.size()):
+		var card = collect_nodes[i]
+		if not is_instance_valid(card):
+			continue
+		var origin: Vector2 = collect_origins[i]
+		card.position = origin.lerp(collect_destination-card.size*0.5,t)
+		card.modulate.a = 1.0-t
+		card.scale = Vector2.ONE.lerp(Vector2(0.55,0.55),t)
+		card.pivot_offset = card.size*0.5
+
+func _show_tutorial() -> void:
+	current_screen = "tutorial"
+	_clear()
+	root.add_child(_label("آموزش حکم",28))
+	var col := _center_menu()
+	for pair in [
+		["۱. تیم‌ها","چهار بازیکن در دو تیم دونفره؛ بازیکن روبه‌روی شما یار شماست."],
+		["۲. انتخاب حاکم","در شروع مسابقه، آس‌کشی حاکم را مشخص می‌کند. پس از پنج کارت اولیه، حاکم خال حکم را انتخاب می‌کند."],
+		["۳. پخش کارت","پس از انتخاب حکم، کارت‌های باقی‌مانده در دو نوبت چهارتایی پخش می‌شوند."],
+		["۴. بازی هر دور","اگر خال شروع را دارید باید از همان خال بازی کنید. اگر ندارید، هر کارت مجاز است. بالاترین حکم یا بالاترین کارت خال شروع برنده است."],
+		["۵. شمارش دورها","هر چهار کارت یک دور است؛ کارت‌ها جمع می‌شوند و یک کارت پشت‌رو به پشته تیم برنده اضافه می‌شود. تیمی که هفت دور بگیرد دست را می‌برد."],
+		["۶. امتیاز","برد عادی یک امتیاز، کوت و حاکم‌کوت طبق تنظیمات بازی است. اگر تیم حاکم ببرد حاکم باقی می‌ماند؛ در غیر این صورت نوبت حاکم عوض می‌شود."],
+		["۷. پایان مسابقه","اولین تیمی که به امتیاز هدف برسد برنده مسابقه است. پیش‌فرض هفت امتیاز است."]
+	]:
+		_section(col,pair[0])
+		var explanation := _label(pair[1],16)
+		explanation.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		col.add_child(explanation)
+	_menu_button(root,"بازگشت",_show_menu)
+
+func _show_history() -> void:
+	if current_screen != "game":
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "کارت‌های بازی‌شده"
+	dialog.ok_button_text = "بستن"
+	var lines: PackedStringArray = []
+	for i in range(game.history.size()):
+		var group: Array = game.history[i]
+		var values: PackedStringArray = []
+		for entry in group:
+			var c := int(entry[1])
+			values.append("%s: %s %s" % [_seat_name(int(entry[0])),Rules.RANKS[Rules.rank_of(c)],Appearance.SUIT_NAMES[Rules.suit(c)]])
+		lines.append("دور %d — %s" % [i+1," | ".join(values)])
+		if group.size() == 4:
+			lines.append("برنده: "+_seat_name(Rules.winning_seat(group,game.trump)))
+	if not game.trick.is_empty():
+		var values: PackedStringArray = []
+		for entry in game.trick:
+			var c := int(entry[1])
+			values.append("%s: %s %s" % [_seat_name(int(entry[0])),Rules.RANKS[Rules.rank_of(c)],Appearance.SUIT_NAMES[Rules.suit(c)]])
+		lines.append("دور جاری — "+" | ".join(values))
+	if lines.is_empty():
+		lines.append("هنوز کارتی بازی نشده است.")
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(minf(440.0,get_viewport_rect().size.x*0.76),minf(310.0,get_viewport_rect().size.y*0.56))
+	dialog.add_child(scroll)
+	var content := _label("\n\n".join(lines),15)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	scroll.add_child(content)
+	add_child(dialog)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()

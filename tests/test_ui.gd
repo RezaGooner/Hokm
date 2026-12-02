@@ -75,6 +75,27 @@ func _run() -> void:
 				check(child.has_meta("won_marker") and child.disabled and child.tooltip_text.is_empty(),"Concealed count marker")
 	main.game.tricks = old_tricks
 	main._draw_board()
+	var old_history: Array = main.game.history.duplicate(true)
+	var old_trump: int = main.game.trump
+	main.game.trump = 0
+	var example: Array = [[0,12],[1,1],[2,2],[3,3]]
+	main.game.history = [example]
+	main.game.tricks = [1,0]
+	main._begin_collection(example)
+	main._draw_board()
+	check(main._collection_locked(),"Collection locks input")
+	check(main.collect_nodes.size() == 4,"Four cards held for collection")
+	check(main.board.get_node("WonTricksLocal").get_meta("count") == 0,"Marker arrives only after collection")
+	main.collect_started -= 3000
+	main._process(0.0)
+	check(not main._collection_locked(),"Collection clears")
+	check(main.board.get_node("WonTricksLocal").get_meta("count") == 1,"Marker arrives after collection")
+	for child in main.board.get_children():
+		check(not child.has_meta("table_face"),"Completed cards removed from center")
+	main.game.history = old_history
+	main.game.trump = old_trump
+	main.game.tricks = old_tricks
+	main._draw_board()
 	for dims in [Vector2i(640,1280),Vector2i(960,480),Vector2i(640,480)]:
 		root.size = dims
 		await process_frame

@@ -2,6 +2,11 @@ name: Hokm native ads and store build
 on:
   push:
     paths:
+      - '**.gd'
+      - '**.tscn'
+      - 'export_presets.cfg'
+      - 'project.godot'
+      - 'assets/**'
       - 'native_ads/**'
       - 'addons/hokm_ads/**'
       - '.github/workflows/build-native.yml'
