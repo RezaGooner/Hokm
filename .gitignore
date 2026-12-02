@@ -1,0 +1,9 @@
+.godot/
+build/
+android/build/
+*.keystore
+*.jks
+.env
+ads.local.json
+PRIVATE_SETUP_DO_NOT_COMMIT/
+ORIGINALS_DO_NOT_COMMIT/
