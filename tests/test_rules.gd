@@ -1,6 +1,8 @@
 extends SceneTree
 const Rules = preload("res://core/hokm_rules.gd")
 const AI = preload("res://core/hokm_ai.gd")
+const Profile = preload("res://core/local_profile.gd")
+const Appearance = preload("res://ui/appearance.gd")
 var failures := 0
 
 func check(condition: bool, message: String) -> void:
@@ -14,6 +16,9 @@ func _initialize() -> void:
 	check(Rules.legal_from([0,26], [[1,14]]) == [0,26], "Void suit allows discard")
 	check(Rules.winning_seat([[0,12],[1,13],[2,11],[3,25]], 1) == 3, "Trump wins")
 	check(Rules.winning_seat([[0,12],[1,25],[2,11],[3,38]], 3) == 0, "Off suit cannot win")
+	check(Appearance.face_path(12,0).ends_with("/s01.webp"), "Ace image mapping")
+	check(Appearance.face_path(11,5).ends_with("/s13.webp"), "King image mapping")
+	check(Appearance.back_path(11).ends_with("pack4_04.webp"), "Independent back mapping")
 	var ai := AI.new()
 	for seed_value in range(100):
 		var game := Rules.new()
@@ -27,6 +32,11 @@ func _initialize() -> void:
 			cards.append_array(hand)
 		cards.sort()
 		check(cards == range(52), "Unique complete deck")
+		var snapshot := Profile.snapshot(game)
+		var restored = Profile.restore(snapshot)
+		check(restored != null, "Snapshot restore")
+		if restored != null:
+			check(restored.hands == game.hands and restored.trump == game.trump and restored.turn == game.turn, "Restore round state")
 		var steps := 0
 		while game.phase == "play" and steps < 52:
 			var seat := game.turn
@@ -40,6 +50,7 @@ func _initialize() -> void:
 			steps += 1
 		check(game.phase == "round_over" or game.phase == "match_over", "Round ends")
 		check(game.tricks.max() == 7, "Seven tricks wins")
+		check(Profile.restore(Profile.snapshot(game)) != null, "Round end restore")
 		check(game.scores.max() >= 1 and game.scores.max() <= 3, "Scoring range")
 	print("Hokm rules test failures: ", failures)
 	quit(0 if failures == 0 else 1)

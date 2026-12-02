@@ -36,7 +36,15 @@ func start_match(seed_value: int = -1) -> void:
 	else:
 		rng.seed = seed_value
 	scores = [0, 0]
-	hakim = rng.randi_range(0, 3)
+	var draw_pile: Array = range(52)
+	var seat := rng.randi_range(0, 3)
+	while not draw_pile.is_empty():
+		var idx := rng.randi_range(0, draw_pile.size() - 1)
+		var card := int(draw_pile.pop_at(idx))
+		if rank_of(card) == 12:
+			hakim = seat
+			break
+		seat = (seat + 1) % 4
 	start_round()
 
 func start_round() -> void:

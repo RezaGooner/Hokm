@@ -1,0 +1,77 @@
+extends RefCounted
+
+const Rules = preload("res://core/hokm_rules.gd")
+const NAMES = ["کلاسیک", "لوکس", "نئون", "چوبی", "فرش ایرانی"]
+const COLORS = [
+	["#091d18", "#15533c", "#bfa46b"],
+	["#101014", "#27282e", "#d9b35f"],
+	["#11112b", "#202450", "#5deaff"],
+	["#27150e", "#704329", "#e7b888"],
+	["#20192d", "#742d3b", "#e1c47b"]
+]
+const FACE_COLORS = ["#fffaf0", "#ffffff", "#eee9d9", "#f7e6bf", "#e4f1f9", "#f4e9f9"]
+const BACK_COLORS = ["#274f83", "#923342", "#3c7052", "#504184", "#b17832", "#303746", "#156e80", "#a24a63", "#6a391e", "#744f90", "#17483f", "#222c66"]
+const BACK_IDS = ["pack1_01","pack1_02","pack2_01","pack2_02","pack2_03","pack2_04","pack2_05","pack2_06","pack4_01","pack4_02","pack4_03","pack4_04"]
+
+static func palette(index: int) -> Array:
+	var row: Array = COLORS[clampi(index, 0, 4)]
+	return [Color(row[0]), Color(row[1]), Color(row[2])]
+
+static func style(fill: Color, edge: Color, radius: int = 12, border: int = 1) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = fill
+	s.border_color = edge
+	s.set_border_width_all(border)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = 8
+	s.content_margin_right = 8
+	s.content_margin_top = 4
+	s.content_margin_bottom = 4
+	return s
+
+static func texture_at(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return null
+
+static func face_path(card: int, pack: int) -> String:
+	var letter: String = ["s", "h", "d", "c"][Rules.suit(card)]
+	var number := 1 if Rules.rank_of(card) == 12 else Rules.rank_of(card) + 2
+	return "res://assets/cards/pack%d/%s%02d.webp" % [pack + 1, letter, number]
+
+static func back_path(index: int) -> String:
+	return "res://assets/cards/backs/%s.webp" % BACK_IDS[clampi(index, 0, 11)]
+
+static func make_card(card: int, pack: int, back: int, card_size: Vector2, enabled: bool = false, concealed: bool = false) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = card_size
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if enabled else Control.CURSOR_ARROW
+	b.disabled = not enabled
+	var base := Color(BACK_COLORS[back]) if concealed else Color(FACE_COLORS[pack])
+	var ink := Color("#fff2cf") if concealed else Color("#bc293e") if Rules.suit(card) in [1, 2] else Color("#172535")
+	var edge := Color("#d4c29a")
+	var normal := style(base, edge, 7, 2)
+	normal.content_margin_left = 3
+	normal.content_margin_right = 3
+	normal.content_margin_top = 3
+	normal.content_margin_bottom = 3
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("disabled", normal)
+	b.add_theme_stylebox_override("hover", style(base.lightened(0.06), Color("#e8bf5c"), 7, 3))
+	b.add_theme_stylebox_override("pressed", style(base.darkened(0.12), Color("#e8bf5c"), 7, 3))
+	for key in ["font_color", "font_disabled_color", "font_hover_color", "font_pressed_color"]:
+		b.add_theme_color_override(key, ink)
+	b.add_theme_font_size_override("font_size", maxi(12, int(card_size.x * 0.30)))
+	var tex := texture_at(back_path(back) if concealed else face_path(card, pack))
+	if tex != null:
+		b.icon = tex
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_color_override("icon_disabled_color", Color.WHITE)
+	else:
+		b.text = ["◆", "✦", "◇", "✣"][back % 4] if concealed else Rules.RANKS[Rules.rank_of(card)] + "\n" + Rules.SUITS[Rules.suit(card)]
+		b.tooltip_text = "پشت کارت" if concealed else Rules.card_label(card)
+	return b

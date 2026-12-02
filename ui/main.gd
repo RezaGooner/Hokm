@@ -2,185 +2,414 @@ extends Control
 
 const Rules = preload("res://core/hokm_rules.gd")
 const AI = preload("res://core/hokm_ai.gd")
+const Appearance = preload("res://ui/appearance.gd")
+const Surface = preload("res://ui/table_surface.gd")
+const Profile = preload("res://core/local_profile.gd")
+const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
+const DIFFICULTIES = ["آسان", "متوسط", "سخت (آزمایشی)", "حرفه‌ای (آزمایشی)"]
 var game := Rules.new()
 var ai := AI.new()
+var profile := Profile.new()
 var difficulty: int = 1
 var busy := false
 var generation := 0
 var root: VBoxContainer
 var title_label: Label
 var status_label: Label
-var table_label: Label
 var score_label: Label
+var board: Control
 var actions: HBoxContainer
 var cards: GridContainer
-var difficulty_select: OptionButton
-var new_button: Button
+var hand_scroll: ScrollContainer
 var current_screen := "intro"
-const NAMES = ["شما", "ربات حریف", "ربات یار", "ربات حریف"]
+var save_error := false
+var audio: AudioStreamPlayer
+var sound_cache: Dictionary = {}
 
 func _ready() -> void:
-	get_viewport().size_changed.connect(_resize_cards)
+	profile.load_profile()
+	var font_path := "res://assets/fonts/BYekan+.ttf"
+	if ResourceLoader.exists(font_path):
+		theme = Theme.new()
+		theme.default_font = load(font_path) as Font
+	audio = AudioStreamPlayer.new()
+	add_child(audio)
+	get_viewport().size_changed.connect(_resize)
 	_show_intro()
 
 func _clear() -> void:
 	for child in get_children():
+		if child == audio:
+			continue
 		remove_child(child)
 		child.queue_free()
+	var background := Surface.new()
+	background.theme_index = profile.theme_index
+	add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root = VBoxContainer.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE, 16)
-	root.add_theme_constant_override("separation", 10)
 	add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE, 14)
+	root.add_theme_constant_override("separation", 6)
 
-func _label(text: String, size: int = 22) -> Label:
+func _label(value: String, font_size: int = 20) -> Label:
 	var label := Label.new()
-	label.text = text
+	label.text = value
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_font_size_override("font_size",font_size)
+	label.add_theme_color_override("font_color",Color("#fff6e2"))
 	return label
 
-func _button(text: String) -> Button:
+func _button(value: String, height: int = 44) -> Button:
 	var button := Button.new()
-	button.text = text
-	button.custom_minimum_size = Vector2(0, 52)
-	button.add_theme_font_size_override("font_size", 22)
+	button.text = value
+	button.custom_minimum_size = Vector2(0,height)
+	button.add_theme_font_size_override("font_size",19)
+	var p := Appearance.palette(profile.theme_index)
+	button.add_theme_stylebox_override("normal",Appearance.style(Color(p[0],0.92),p[2],10,1))
+	button.add_theme_stylebox_override("hover",Appearance.style(p[1].lightened(0.10),p[2],10,2))
+	button.add_theme_stylebox_override("pressed",Appearance.style(p[0],p[2],10,2))
+	button.add_theme_stylebox_override("disabled",Appearance.style(Color("#343a40"),Color("#545960")))
 	return button
+
+func _logo(dimension: int) -> TextureRect:
+	var logo := TextureRect.new()
+	logo.texture = preload("res://assets/branding/icon.svg")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.custom_minimum_size = Vector2(dimension,dimension)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	return logo
+
+func _center_menu() -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation",9)
+	scroll.add_child(col)
+	return col
+
+func _menu_button(parent: Node, title: String, callback: Callable) -> void:
+	var button := _button(title)
+	parent.add_child(button)
+	button.pressed.connect(callback)
 
 func _show_intro() -> void:
 	_clear()
 	current_screen = "intro"
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
-	root.add_child(_label("♠  حکم  ♥", 52))
-	root.add_child(_label("ساخته شده توسط رضا اسدی", 23))
-	var button := _button("ورود به بازی")
-	root.add_child(button)
-	button.pressed.connect(_show_menu)
+	root.add_child(_logo(128))
+	root.add_child(_label("حکم",46))
+	root.add_child(_label("ساخته شده توسط رضا اسدی",23))
+	_menu_button(root,"ورود به بازی",_show_menu)
 
 func _show_menu() -> void:
 	generation += 1
 	busy = false
 	current_screen = "menu"
 	_clear()
-	root.alignment = BoxContainer.ALIGNMENT_CENTER
-	root.add_child(_label("حکم", 45))
-	root.add_child(_label("نسخه آزمایشی — بازی تک‌نفره", 22))
-	difficulty_select = OptionButton.new()
-	for name in ["آسان", "متوسط", "سخت (آزمایشی)", "حرفه‌ای (آزمایشی)"]:
-		difficulty_select.add_item(name)
-	difficulty_select.select(difficulty)
-	difficulty_select.custom_minimum_size.y = 48
-	root.add_child(difficulty_select)
-	var button := _button("شروع بازی")
-	root.add_child(button)
-	button.pressed.connect(func():
-		difficulty = difficulty_select.selected
-		_start_match()
-	)
-	root.add_child(_label("شبکه محلی، تبلیغات و تم‌های کامل هنوز در حال توسعه‌اند.", 16))
+	var col := _center_menu()
+	col.add_child(_logo(80))
+	col.add_child(_label("حکم",32))
+	_menu_button(col,"بازی تک‌نفره جدید",_show_new)
+	if not profile.saved.is_empty():
+		_menu_button(col,"ادامه بازی ذخیره‌شده",_resume)
+	_menu_button(col,"تنظیمات",_show_settings)
+	_menu_button(col,"آمار بازی",_show_stats)
+	col.add_child(_label("نسخه توسعه — چندنفره و تبلیغات هنوز فعال نیستند.",15))
+
+func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
+	parent.add_child(_label(title,17))
+	var choice := OptionButton.new()
+	choice.custom_minimum_size.y = 42
+	choice.add_theme_font_size_override("font_size",18)
+	for option in options:
+		choice.add_item(str(option))
+	choice.select(selected)
+	parent.add_child(choice)
+	choice.item_selected.connect(callback)
+
+func _show_new() -> void:
+	current_screen = "new"
+	_clear()
+	root.add_child(_label("مسابقه جدید",30))
+	var col := _center_menu()
+	_select(col,"سطح هوش مصنوعی",DIFFICULTIES,profile.difficulty,func(i): profile.difficulty = i; profile.write_profile())
+	col.add_child(_label("امتیاز پایان: %d | کوت: %d | حاکم‌کوت: %d" % [profile.target,profile.kot,profile.hakim_kot],18))
+	if not profile.saved.is_empty():
+		col.add_child(_label("شروع مسابقه جدید، بازی ذخیره‌شده قبلی را جایگزین می‌کند.",17))
+	_menu_button(col,"شروع مسابقه",_start_match)
+	_menu_button(root,"بازگشت",_show_menu)
+
+func _preview() -> void:
+	_show_settings()
+
+func _show_settings() -> void:
+	current_screen = "settings"
+	_clear()
+	root.add_child(_label("تنظیمات",30))
+	var col := _center_menu()
+	_select(col,"تم میز",Appearance.NAMES,profile.theme_index,func(i): profile.theme_index = i; profile.write_profile(); _preview.call_deferred())
+	var faces: Array = []
+	for i in range(6):
+		var exists := ResourceLoader.exists(Appearance.face_path(12,i))
+		faces.append("پک %d%s" % [i+1, "" if exists else " (طرح موقت)"])
+	_select(col,"روی کارت",faces,profile.face_pack,func(i): profile.face_pack = i; profile.write_profile(); _preview.call_deferred())
+	var backs: Array = []
+	for i in range(12):
+		backs.append("پشت کارت %d%s" % [i+1,"" if ResourceLoader.exists(Appearance.back_path(i)) else " (طرح موقت)"])
+	_select(col,"پشت کارت",backs,profile.back_index,func(i): profile.back_index = i; profile.write_profile(); _preview.call_deferred())
+	var previews := HBoxContainer.new()
+	previews.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_child(previews)
+	previews.add_child(Appearance.make_card(12,profile.face_pack,profile.back_index,Vector2(62,88)))
+	previews.add_child(Appearance.make_card(25,profile.face_pack,profile.back_index,Vector2(62,88)))
+	previews.add_child(Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(62,88),false,true))
+	_select(col,"سرعت بازی",["آرام","معمولی","سریع"],profile.speed,func(i): profile.speed = i; profile.write_profile())
+	var sound := CheckButton.new()
+	sound.text = "جلوه‌های صوتی"
+	sound.button_pressed = profile.sound
+	col.add_child(sound)
+	sound.toggled.connect(func(on): profile.sound = on; profile.write_profile())
+	_select(col,"امتیاز پایان مسابقه",range(1,22),profile.target-1,func(i): profile.target = i+1; profile.write_profile())
+	_select(col,"امتیاز کوت",range(1,6),profile.kot-1,func(i): profile.kot = i+1; profile.write_profile())
+	_select(col,"امتیاز حاکم‌کوت",range(1,6),profile.hakim_kot-1,func(i): profile.hakim_kot = i+1; profile.write_profile())
+	col.add_child(_label("قوانین امتیازی از مسابقه جدید اعمال می‌شوند.",15))
+	_menu_button(root,"بازگشت",_show_menu)
+
+func _show_stats() -> void:
+	current_screen = "stats"
+	_clear()
+	var col := _center_menu()
+	col.add_child(_label("آمار شما",32))
+	for line in ["برد: %d" % profile.wins,"باخت: %d" % profile.losses,"دست‌های پایان‌یافته: %d" % profile.rounds,"کوت تیم شما: %d" % profile.kots,"حاکم‌کوت تیم شما: %d" % profile.hakim_kots]:
+		col.add_child(_label(line,23))
+	var total := profile.wins + profile.losses
+	col.add_child(_label("درصد برد: %.1f%%" % (100.0*profile.wins/maxi(1,total)),21))
+	_menu_button(root,"بازگشت",_show_menu)
 
 func _start_match() -> void:
 	generation += 1
 	busy = false
+	difficulty = profile.difficulty
+	game = Rules.new()
+	game.target = profile.target
+	game.kot_points = profile.kot
+	game.hakim_kot_points = profile.hakim_kot
 	game.start_match()
+	_save_match()
+	_play_sound("shuffle")
 	_show_game()
 	_advance()
+
+func _resume() -> void:
+	var restored = Profile.restore(profile.saved)
+	if restored == null:
+		profile.saved = {}
+		profile.write_profile()
+		_show_menu()
+		root.add_child(_label("فایل ذخیره معتبر نبود.",17))
+		return
+	generation += 1
+	busy = false
+	game = restored
+	difficulty = clampi(int(profile.saved.get("difficulty",profile.difficulty)),0,3)
+	_show_game()
+	_advance()
+
+func _save_match() -> void:
+	profile.saved = {} if game.phase == "match_over" else Profile.snapshot(game)
+	if not profile.saved.is_empty():
+		profile.saved["difficulty"] = difficulty
+	save_error = profile.write_profile() != OK
 
 func _show_game() -> void:
 	current_screen = "game"
 	_clear()
-	title_label = _label("♠ حکم ♥", 30)
+	title_label = _label("",21)
 	root.add_child(title_label)
-	score_label = _label("", 19)
+	score_label = _label("",18)
 	root.add_child(score_label)
-	status_label = _label("", 21)
+	status_label = _label("",18)
 	root.add_child(status_label)
-	table_label = _label("", 22)
-	table_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	table_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	root.add_child(table_label)
+	board = Control.new()
+	board.custom_minimum_size.y = 208
+	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(board)
 	actions = HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(actions)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroll)
+	hand_scroll = ScrollContainer.new()
+	hand_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	hand_scroll.custom_minimum_size.y = 100
+	root.add_child(hand_scroll)
+	var margin := CenterContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_scroll.add_child(margin)
 	cards = GridContainer.new()
-	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(cards)
-	_resize_cards()
-	var footer := _button("بازگشت به منو")
-	root.add_child(footer)
-	footer.pressed.connect(_show_menu)
+	cards.add_theme_constant_override("h_separation",4)
+	cards.add_theme_constant_override("v_separation",4)
+	margin.add_child(cards)
+	_menu_button(root,"ذخیره و بازگشت",_leave_game)
 	_refresh()
 
-func _resize_cards() -> void:
-	if current_screen != "game" or not is_instance_valid(cards):
-		return
-	cards.columns = clampi(int((get_viewport_rect().size.x - 32.0) / 75.0), 4, 13)
+func _leave_game() -> void:
+	_save_match()
+	_show_menu()
+
+func _resize() -> void:
+	if current_screen == "game" and is_instance_valid(cards):
+		_refresh.call_deferred()
 
 func _empty(node: Node) -> void:
 	for child in node.get_children():
 		node.remove_child(child)
 		child.queue_free()
 
+func _position(node: Control, anchor: Vector2, dimensions: Vector2) -> void:
+	board.add_child(node)
+	node.anchor_left = anchor.x
+	node.anchor_right = anchor.x
+	node.anchor_top = anchor.y
+	node.anchor_bottom = anchor.y
+	node.offset_left = -dimensions.x / 2.0
+	node.offset_right = dimensions.x / 2.0
+	node.offset_top = -dimensions.y / 2.0
+	node.offset_bottom = dimensions.y / 2.0
+
+func _seat_panel(seat: int, pos: Vector2) -> void:
+	var panel := PanelContainer.new()
+	var p := Appearance.palette(profile.theme_index)
+	var highlighted := (game.phase == "play" and game.turn == seat) or (game.phase == "choose_trump" and game.hakim == seat)
+	panel.add_theme_stylebox_override("panel",Appearance.style(Color(p[0],0.85),p[2] if highlighted else Color(p[2],0.28),10,2 if highlighted else 1))
+	var row := HBoxContainer.new()
+	panel.add_child(row)
+	var avatar := TextureRect.new()
+	avatar.texture = preload("res://assets/avatars/human.svg") if seat == 0 else preload("res://assets/avatars/robot.svg")
+	avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	avatar.custom_minimum_size = Vector2(32,32)
+	row.add_child(avatar)
+	var col := VBoxContainer.new()
+	row.add_child(col)
+	var name_text := NAMES[seat] + (" ♛" if game.hakim == seat else "")
+	col.add_child(_label(name_text,15))
+	var count := game.hands[seat].size()
+	if seat != 0 and count > 0:
+		var backs := HBoxContainer.new()
+		col.add_child(backs)
+		for i in range(mini(count,3)):
+			backs.add_child(Appearance.make_card(0,profile.face_pack,profile.back_index,Vector2(18,25),false,true))
+		backs.add_child(_label(str(count),14))
+	_position(panel,pos,Vector2(122,62))
+
+func _draw_board() -> void:
+	_empty(board)
+	_seat_panel(2,Vector2(0.5,0.13))
+	_seat_panel(1,Vector2(0.13,0.50))
+	_seat_panel(3,Vector2(0.87,0.50))
+	_seat_panel(0,Vector2(0.5,0.87))
+	var shown: Array = game.trick
+	if shown.is_empty() and not game.history.is_empty():
+		shown = game.history.back()
+	var wide := get_viewport_rect().size.x > 780
+	var card_size := Vector2(44,61) if wide else Vector2(38,53)
+	var positions := [Vector2(0.57,0.61),Vector2(0.40,0.58),Vector2(0.43,0.39),Vector2(0.60,0.40)]
+	for entry in shown:
+		var seat := int(entry[0])
+		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size)
+		_position(card,positions[seat],card_size)
+	if shown.is_empty():
+		var label := _label("میز حکم",16)
+		_position(label,Vector2(0.5,0.5),Vector2(130,24))
+
 func _refresh() -> void:
-	if current_screen != "game":
+	if current_screen != "game" or not is_instance_valid(board):
 		return
-	score_label.text = "امتیاز شما: %d | حریف: %d    —    دورها: %d : %d" % [game.scores[0], game.scores[1], game.tricks[0], game.tricks[1]]
 	var trump_text := "—" if game.trump < 0 else str(Rules.SUITS[game.trump])
-	title_label.text = "حکم: " + trump_text + " | حاکم: " + NAMES[game.hakim]
-	var lines: Array[String] = []
-	for entry in game.trick:
-		lines.append(NAMES[int(entry[0])] + ": " + Rules.card_label(int(entry[1])))
-	if lines.is_empty() and not game.history.is_empty():
-		var previous: Array[String] = []
-		for entry in game.history.back():
-			previous.append(NAMES[int(entry[0])] + ": " + Rules.card_label(int(entry[1])))
-		lines.append("دور قبلی: " + "  |  ".join(previous))
-	table_label.text = "\n".join(lines) if not lines.is_empty() else "میز بازی"
+	title_label.text = "خال حکم: %s  |  حاکم: %s" % [trump_text,NAMES[game.hakim]]
+	score_label.text = "امتیاز ما %d : %d حریف  •  دورها %d : %d" % [game.scores[0],game.scores[1],game.tricks[0],game.tricks[1]]
+	_draw_board()
 	_empty(actions)
 	_empty(cards)
 	if game.phase == "choose_trump":
-		status_label.text = "انتخاب خال حکم: " + NAMES[game.hakim]
+		status_label.text = "انتخاب حکم: " + NAMES[game.hakim]
 		if game.hakim == 0:
 			for s in range(4):
-				var button := _button(str(Rules.SUITS[s]))
-				button.custom_minimum_size.x = 62
+				var button := _button(str(Rules.SUITS[s]),38)
+				button.custom_minimum_size.x = 50
 				actions.add_child(button)
 				button.pressed.connect(_on_trump.bind(s))
 	elif game.phase == "play":
 		status_label.text = "نوبت: " + NAMES[game.turn]
+		if save_error:
+			status_label.text += " — خطای ذخیره"
 	else:
-		status_label.text = "پایان مسابقه" if game.phase == "match_over" else "پایان دست"
-		var button := _button("مسابقه جدید" if game.phase == "match_over" else "دست بعدی")
+		var winner := 0 if game.tricks[0] == 7 else 1
+		status_label.text = ("برد شما" if winner == 0 else "برد حریف") + (" — پایان مسابقه" if game.phase == "match_over" else " — پایان دست")
+		var button := _button("مسابقه جدید" if game.phase == "match_over" else "دست بعدی",38)
 		actions.add_child(button)
 		button.pressed.connect(_on_next)
+	var width := get_viewport_rect().size.x
+	var cw := clampf((width-60.0)/13.0,45.0,72.0)
+	var ch := cw*1.35
+	cards.columns = clampi(int((width-36.0)/(cw+4.0)),4,13)
+	var count: int = game.hands[0].size()
+	hand_scroll.custom_minimum_size.y = minf(170.0,ceilf(float(maxi(count,1))/cards.columns)*(ch+4.0)+8.0)
 	var legal := game.legal_cards(0)
 	for c in game.hands[0]:
 		var card := int(c)
-		var button := _button(Rules.card_label(card))
-		button.custom_minimum_size = Vector2(65, 75)
-		if Rules.suit(card) == 1 or Rules.suit(card) == 2:
-			button.add_theme_color_override("font_color", Color("#ff8b89"))
-		button.disabled = busy or not legal.has(card)
+		var enabled := not busy and legal.has(card)
+		var button := Appearance.make_card(card,profile.face_pack,profile.back_index,Vector2(cw,ch),enabled)
+		if game.phase == "play" and game.turn == 0 and not legal.has(card):
+			button.modulate = Color(0.69,0.69,0.69,0.92)
 		cards.add_child(button)
 		button.pressed.connect(_on_card.bind(card))
 
 func _on_trump(s: int) -> void:
-	if game.choose_trump(0, s):
+	if not busy and game.choose_trump(0,s):
+		_save_match()
+		_play_sound("shuffle")
 		_advance()
 
+func _apply_card(seat: int, card: int) -> bool:
+	var old_phase := game.phase
+	var old_hakim := game.hakim
+	if not game.play_card(seat,card):
+		return false
+	_play_sound("contact1")
+	if old_phase == "play" and game.phase in ["round_over","match_over"]:
+		profile.rounds += 1
+		if game.tricks[0] == 7 and game.tricks[1] == 0:
+			if old_hakim % 2 == 0:
+				profile.kots += 1
+			else:
+				profile.hakim_kots += 1
+		if game.phase == "match_over":
+			if game.scores[0] >= game.target:
+				profile.wins += 1
+			else:
+				profile.losses += 1
+			_play_sound("finish")
+	_save_match()
+	return true
+
 func _on_card(card: int) -> void:
-	if not busy and game.play_card(0, card):
+	if not busy and _apply_card(0,card):
 		_advance()
 
 func _on_next() -> void:
 	if game.phase == "match_over":
-		_start_match()
+		_show_new()
 	elif game.phase == "round_over":
 		game.start_round()
+		_save_match()
+		_play_sound("shuffle")
 		_advance()
 
 func _advance() -> void:
@@ -190,18 +419,20 @@ func _advance() -> void:
 	busy = true
 	_refresh()
 	while current_screen == "game" and token == generation:
+		var delay: float = [0.8,0.45,0.18][profile.speed]
 		if game.phase == "choose_trump" and game.hakim != 0:
-			await get_tree().create_timer(0.35).timeout
+			await get_tree().create_timer(delay).timeout
 			if token != generation:
 				return
-			game.choose_trump(game.hakim, ai.choose_trump(game.hands[game.hakim]))
+			game.choose_trump(game.hakim,ai.choose_trump(game.hands[game.hakim]))
+			_save_match()
 		elif game.phase == "play" and game.turn != 0:
-			await get_tree().create_timer(0.45).timeout
+			await get_tree().create_timer(delay).timeout
 			if token != generation:
 				return
 			var seat := game.turn
-			var card := ai.choose_card(game.observation(seat), difficulty)
-			if not game.play_card(seat, card):
+			var card := ai.choose_card(game.observation(seat),difficulty)
+			if not _apply_card(seat,card):
 				push_error("AI move failed")
 				break
 		else:
@@ -210,3 +441,30 @@ func _advance() -> void:
 	if token == generation:
 		busy = false
 		_refresh()
+
+func _play_sound(key: String) -> void:
+	if not profile.sound:
+		return
+	if not sound_cache.has(key):
+		var path := "res://assets/sounds/%s.wav" % key
+		if ResourceLoader.exists(path):
+			sound_cache[key] = load(path)
+		else:
+			# Short original synthesized fallback, no third-party sample.
+			var stream := AudioStreamWAV.new()
+			stream.format = AudioStreamWAV.FORMAT_16_BITS
+			stream.mix_rate = 22050
+			var duration := 0.30 if key in ["shuffle","finish"] else 0.08
+			var samples := int(duration*stream.mix_rate)
+			var bytes := PackedByteArray()
+			bytes.resize(samples*2)
+			for i in range(samples):
+				var t := float(i)/stream.mix_rate
+				var env := pow(1.0-float(i)/samples,2.0)
+				var wave := sin(TAU*(620.0 if key == "finish" else 140.0)*t)*0.45 + randf_range(-0.65,0.65)
+				bytes.encode_s16(i*2,int(clampf(wave*env,-1.0,1.0)*6200))
+			stream.data = bytes
+			sound_cache[key] = stream
+	audio.stream = sound_cache[key]
+	audio.volume_db = -12
+	audio.play()
