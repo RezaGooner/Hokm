@@ -37,6 +37,10 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	check(main.current_screen == "intro", "Intro loads")
+	var unlock_profile := preload("res://core/local_profile.gd").new()
+	check(unlock_profile.theme_unlocked(0) and not unlock_profile.theme_unlocked(4),"Default theme only")
+	unlock_profile.unlock_theme(4)
+	check(unlock_profile.theme_unlocked(4),"Theme unlock stored in profile")
 	check(main.theme != null and main.theme.default_font != null, "Bundled Persian font loaded")
 	check(not main.font_family_used.is_empty(), "Font family detected")
 	main._show_menu()
@@ -112,6 +116,13 @@ func _run() -> void:
 	main._draw_board()
 	check(main._collection_locked(),"Collection locks input")
 	check(main.collect_nodes.size() == 4,"Four cards held for collection")
+	var anchors: Dictionary = {}
+	for face in main.collect_nodes:
+		anchors[face.get_meta("played_seat")] = Vector2(face.anchor_left,face.anchor_top)
+	check(anchors[0].y > 0.5 and anchors[2].y < 0.5 and anchors[1].x < 0.5 and anchors[3].x > 0.5,"Cards in their seat directions")
+	check(main.board.get_node("Seat%d" % main.game.hakim).get_meta("hakim"),"Hakim highlight")
+	main._update_trump_card()
+	check(main.trump_holder.get_node("TrumpAce").get_meta("trump_card") == 12,"Trump ace graphic")
 	check(main.board.get_node("WonTricksLocal").get_meta("count") == 0,"Marker arrives only after collection")
 	main.collect_started -= 3000
 	main._process(0.0)

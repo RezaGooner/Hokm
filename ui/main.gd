@@ -10,6 +10,7 @@ const Ads = preload("res://core/ads_controller.gd")
 const Store = preload("res://core/store_config.gd")
 const Motion = preload("res://ui/card_motion.gd")
 const StatsChart = preload("res://ui/stats_charts.gd")
+const Crown = preload("res://assets/branding/crown.svg")
 const NAMES = ["شما", "حریف چپ", "یار شما", "حریف راست"]
 const DIFFICULTIES = ["آسان", "متوسط", "سخت", "حرفه‌ای (شبیه‌سازی)"]
 var game := Rules.new()
@@ -20,6 +21,10 @@ var busy := false
 var generation := 0
 var root: VBoxContainer
 var title_label: Label
+var trump_holder: HBoxContainer
+var shown_trump: int = -2
+var theme_request: int = -1
+var theme_status: String = ""
 var status_label: Label
 var score_label: Label
 var board: Control
@@ -181,7 +186,7 @@ func _size_menu() -> void:
 		return
 	var usable := maxf(210.0,menu_scroll.size.x-30.0)
 	var landscape := get_viewport_rect().size.x > get_viewport_rect().size.y
-	var desired := minf(usable,780.0 if current_screen == "stats" and landscape else 560.0)
+	var desired := minf(usable,780.0 if current_screen == "stats" and landscape else (480.0 if current_screen in ["intro","menu"] else 560.0))
 	menu_content.custom_minimum_size.x = maxf(180.0,desired-28.0)
 	if is_instance_valid(stat_grid):
 		stat_grid.columns = 4 if desired >= 680.0 else 2
@@ -197,7 +202,7 @@ func _section(parent: Node, title: String) -> void:
 	parent.add_child(heading)
 
 func _primary(parent: Node, title: String, callback: Callable) -> void:
-	var button := _button(title,48)
+	var button := _button(title,54 if current_screen in ["intro","menu"] else 48)
 	var p := Appearance.palette(profile.theme_index)
 	button.add_theme_stylebox_override("normal",Appearance.style(p[2],p[2],10,1))
 	button.add_theme_stylebox_override("hover",Appearance.style(Color(p[2]).lightened(0.1),p[2],10,1))
@@ -207,18 +212,30 @@ func _primary(parent: Node, title: String, callback: Callable) -> void:
 	button.pressed.connect(callback)
 
 func _menu_button(parent: Node, title: String, callback: Callable) -> void:
-	var button := _button(title)
+	var button := _button(title,50 if current_screen == "menu" else 44)
 	parent.add_child(button)
 	button.pressed.connect(callback)
 
 func _show_intro() -> void:
 	current_screen = "intro"
 	_clear()
-	root.alignment = BoxContainer.ALIGNMENT_CENTER
-	root.add_child(_logo(128))
-	root.add_child(_label("حکم",46))
-	root.add_child(_label("ساخته شده توسط رضا اسدی",23))
-	_menu_button(root,"ورود به بازی",_show_menu)
+	var col := _center_menu()
+	col.add_theme_constant_override("separation",14)
+	var emblem := _logo(142)
+	col.add_child(emblem)
+	var gold := _label("♠   ♥   ♦   ♣",24)
+	gold.add_theme_color_override("font_color",Color("#eacb85"))
+	col.add_child(gold)
+	col.add_child(_label("حکم",56))
+	col.add_child(_label("بازی چهار نفره ایرانی",20))
+	var rule := HSeparator.new()
+	col.add_child(rule)
+	col.add_child(_label("ساخته شده توسط رضا اسدی",19))
+	_primary(col,"ورود به بازی",_show_menu)
+	var anim := emblem.create_tween()
+	emblem.modulate.a = 0.0
+	anim.tween_property(emblem,"modulate:a",1.0,0.65).set_trans(Tween.TRANS_SINE)
+
 
 func _show_menu() -> void:
 	generation += 1
@@ -226,7 +243,8 @@ func _show_menu() -> void:
 	current_screen = "menu"
 	_clear()
 	var col := _center_menu()
-	col.add_child(_logo(100))
+	col.add_theme_constant_override("separation",8)
+	col.add_child(_logo(86))
 	col.add_child(_label("حکم",38))
 	col.add_child(_label("بازی چهار نفره ایرانی",16))
 	_primary(col,"بازی تک‌نفره جدید",_show_new)
@@ -239,7 +257,7 @@ func _show_menu() -> void:
 	_menu_button(col,"درباره بازی و حریم خصوصی",_show_about)
 	if Store.STORE != "debug":
 		_menu_button(col,"صفحه بازی و ثبت نظر در "+("مایکت" if Store.STORE == "myket" else "کافه‌بازار"),_open_store)
-	col.add_child(_label("نسخه ۰٫۱۲٫۰ • ساخته شده توسط رضا اسدی",14))
+	col.add_child(_label("نسخه ۰٫۱۳٫۰ • ساخته شده توسط رضا اسدی",14))
 
 func _select(parent: Node, title: String, options: Array, selected: int, callback: Callable) -> void:
 	var heading := _label(title,17)
@@ -285,7 +303,13 @@ func _show_settings() -> void:
 	root.add_child(_label("تنظیمات",30))
 	var col := _center_menu()
 	_section(col,"ظاهر بازی")
-	_select(col,"تم میز",Appearance.NAMES,profile.theme_index,func(i): profile.theme_index = i; profile.write_profile(); _preview.call_deferred())
+	var theme_choices: Array = []
+	for i in range(5):
+		theme_choices.append(str(Appearance.NAMES[i]) + (" — باز" if profile.theme_unlocked(i) else " — قفل؛ ویدئو"))
+	_select(col,"تم میز",theme_choices,profile.theme_index,_choose_theme)
+	col.add_child(_label("کلاسیک رایگان است. برای باز کردن هر تم دیگر، یک ویدئوی کامل تماشا کنید.",14))
+	if not theme_status.is_empty():
+		col.add_child(_label(theme_status,15))
 	var faces: Array = []
 	for i in range(6):
 		var exists := ResourceLoader.exists(Appearance.face_path(12,i))
@@ -325,6 +349,27 @@ func _show_settings() -> void:
 	_select(col,"امتیاز حاکم‌کوت",range(1,6),profile.hakim_kot-1,func(i): profile.hakim_kot = i+1; profile.write_profile())
 	col.add_child(_label("قوانین امتیازی از مسابقه جدید اعمال می‌شوند.",15))
 	_menu_button(root,"بازگشت",_show_menu)
+
+func _choose_theme(index: int) -> void:
+	if ads.pending or is_instance_valid(gate_dialog):
+		_show_settings()
+		return
+	if profile.theme_unlocked(index):
+		profile.theme_index = index
+		profile.write_profile()
+		theme_status = ""
+		_show_settings.call_deferred()
+		return
+	theme_request = index
+	gate_dialog = ConfirmationDialog.new()
+	gate_dialog.title = "باز کردن تم"
+	gate_dialog.dialog_text = "برای باز کردن دائمی تم " + str(Appearance.NAMES[index]) + "، ویدئوی جایزه‌دار را کامل تماشا کنید."
+	gate_dialog.ok_button_text = "تماشای ویدئو"
+	gate_dialog.cancel_button_text = "انصراف"
+	add_child(gate_dialog)
+	gate_dialog.confirmed.connect(func(): _close_gate_dialog(); ads.begin_gate())
+	gate_dialog.canceled.connect(func(): theme_request = -1; _close_gate_dialog(); _show_settings.call_deferred())
+	gate_dialog.popup_centered()
 
 func _stat_tile(parent: Node, caption: String, value: String, tint: Color) -> void:
 	var panel := PanelContainer.new()
@@ -452,8 +497,13 @@ func _save_match() -> void:
 func _show_game() -> void:
 	current_screen = "game"
 	_clear()
-	title_label = _label("",20)
-	root.add_child(title_label)
+	trump_holder = HBoxContainer.new()
+	trump_holder.alignment = BoxContainer.ALIGNMENT_CENTER
+	trump_holder.add_theme_constant_override("separation",8)
+	root.add_child(trump_holder)
+	title_label = _label("حکم",17)
+	trump_holder.add_child(title_label)
+	shown_trump = -2
 	score_label = _label("",17)
 	root.add_child(score_label)
 	status_label = _label("",17)
@@ -520,7 +570,14 @@ func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	var panel := PanelContainer.new()
 	var p := Appearance.palette(profile.theme_index)
 	var highlighted := (game.phase == "play" and game.turn == seat) or (game.phase == "choose_trump" and game.hakim == seat)
-	panel.add_theme_stylebox_override("panel",Appearance.style(Color(p[0],0.85),p[2] if highlighted else Color(p[2],0.28),10,2 if highlighted else 1))
+	var is_hakim := seat == game.hakim
+	var frame := Appearance.style(Color(p[0],0.90),Color("#ffe29b") if is_hakim else (Color(p[2]) if highlighted else Color(p[2],0.28)),10,3 if is_hakim else (2 if highlighted else 1))
+	if is_hakim:
+		frame.shadow_color = Color("#ffc44d88")
+		frame.shadow_size = 8
+	panel.add_theme_stylebox_override("panel",frame)
+	panel.name = "Seat%d" % seat
+	panel.set_meta("hakim",is_hakim)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",5)
 	panel.add_child(row)
@@ -529,7 +586,22 @@ func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	avatar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	avatar.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	avatar.custom_minimum_size = Vector2(30,30)
-	row.add_child(avatar)
+	var avatar_wrap := Control.new()
+	avatar_wrap.custom_minimum_size = Vector2(36,36)
+	row.add_child(avatar_wrap)
+	avatar_wrap.add_child(avatar)
+	avatar.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT,Control.PRESET_MODE_KEEP_SIZE,3)
+	if is_hakim:
+		var crown := TextureRect.new()
+		crown.name = "HakimCrown"
+		crown.texture = Crown
+		crown.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		crown.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		crown.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		avatar_wrap.add_child(crown)
+		crown.position = Vector2(4,-9)
+		crown.size = Vector2(28,19)
+		crown.z_index = 2
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation",0)
@@ -539,7 +611,7 @@ func _seat_panel(seat: int, pos: Vector2, dimensions: Vector2) -> void:
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(name_label)
 	var count: int = game.hands[seat].size()
-	var detail := _label(("%d کارت" % count) + (" • حاکم" if game.hakim == seat else ""),12)
+	var detail := _label("%d کارت" % count,12)
 	detail.autowrap_mode = TextServer.AUTOWRAP_OFF
 	detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(detail)
@@ -553,28 +625,24 @@ func _draw_board() -> void:
 	var width := maxf(board.size.x,320.0)
 	var height := maxf(board.size.y,185.0)
 	var portrait := get_viewport_rect().size.y > get_viewport_rect().size.x
-	var panel_size := Vector2(clampf(width*0.24,132.0,170.0),54.0)
-	var card_w := clampf(minf(width*0.12,height*0.20),38.0,76.0) if portrait else clampf(minf(width*0.083,height*0.24),34.0,59.0)
+	var panel_size := Vector2(clampf(width*0.23,118.0,166.0),48.0)
+	var card_w := clampf(minf(minf(width*0.12,(width-2.0*panel_size.x-24.0)/3.2),(height-2.0*panel_size.y-18.0)/2.9),22.0,80.0)
 	var card_size := Vector2(card_w,card_w*1.35)
-	var dx := minf(width*0.37,width*0.5-panel_size.x*0.5-5.0)
-	var dy := minf(height*0.5-panel_size.y*0.5-5.0,card_size.y*(1.20 if portrait else 0.55)+panel_size.y*0.5+10.0)
+	var dx := minf(width*0.5-panel_size.x*0.5-5.0,maxf(width*0.34,panel_size.x*0.5+card_w*1.6+10.0))
+	var dy := minf(height*0.5-panel_size.y*0.5-6.0,maxf(card_size.y+panel_size.y*0.5+10.0,height*0.29 if portrait else 0.0))
 	var origins: Array = [Vector2(0.5,0.5+dy/height),Vector2(0.5-dx/width,0.5),Vector2(0.5,0.5-dy/height),Vector2(0.5+dx/width,0.5)]
 	for seat in [2,1,3,0]:
 		_seat_panel(seat,origins[seat],panel_size)
 	var shown: Array = collect_cards if not collect_cards.is_empty() else game.trick
-	var positions: Array = []
-	if portrait:
-		var x := (card_size.x+8.0)*0.5/width
-		var y := (card_size.y+8.0)*0.5/height
-		positions = [Vector2(0.5+x,0.5+y),Vector2(0.5-x,0.5+y),Vector2(0.5-x,0.5-y),Vector2(0.5+x,0.5-y)]
-	else:
-		for i in [3,0,1,2]:
-			positions.append(Vector2(0.5+(i-1.5)*(card_size.x+6.0)/width,0.5))
+	var side_x := minf(dx-panel_size.x*0.5-card_size.x*0.5-4.0,card_size.x+9.0)
+	var vertical_y := minf(dy-panel_size.y*0.5-card_size.y*0.5-4.0,card_size.y*0.62+6.0)
+	var positions: Array = [Vector2(0.5,0.5+maxf(0.0,vertical_y)/height),Vector2(0.5-maxf(0.0,side_x)/width,0.5),Vector2(0.5,0.5-maxf(0.0,vertical_y)/height),Vector2(0.5+maxf(0.0,side_x)/width,0.5)]
 	for entry in shown:
 		var seat := int(entry[0])
 		var card := Appearance.make_card(int(entry[1]),profile.face_pack,profile.back_index,card_size,false,false,profile.face_alternate)
 		_position(card,positions[seat],card_size)
 		card.set_meta("table_face",true)
+		card.set_meta("played_seat",seat)
 		var anchor: Vector2 = positions[seat]
 		var finish := anchor*Vector2(width,height)-card_size*0.5
 		var id := int(entry[1])
@@ -593,11 +661,26 @@ func _draw_board() -> void:
 	_animate_collection()
 	_animate_flights()
 
+func _update_trump_card() -> void:
+	if shown_trump == game.trump:
+		return
+	shown_trump = game.trump
+	_empty(trump_holder)
+	var heading := _label("حکم",17)
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	trump_holder.add_child(heading)
+	if game.trump >= 0:
+		var ace := Appearance.make_card(game.trump*13+12,profile.face_pack,profile.back_index,Vector2(32,44),false,false,profile.face_alternate)
+		ace.name = "TrumpAce"
+		ace.set_meta("trump_card",game.trump*13+12)
+		trump_holder.add_child(ace)
+	else:
+		trump_holder.add_child(_label("؟",22))
+
 func _refresh() -> void:
 	if current_screen != "game" or not is_instance_valid(board):
 		return
-	var trump_text := "انتخاب نشده" if game.trump < 0 else str(Appearance.SUIT_NAMES[game.trump])
-	title_label.text = "خال حکم: %s  |  حاکم: %s" % [trump_text,_seat_name(game.hakim)]
+	_update_trump_card()
 	score_label.text = "امتیاز ما %d : %d حریف  •  دورها %d : %d" % [game.scores[0],game.scores[1],game.tricks[0],game.tricks[1]]
 	_draw_board()
 	_empty(actions)
@@ -1028,6 +1111,19 @@ func _close_gate_dialog() -> void:
 	gate_dialog = null
 
 func _gate_finished(allowed: bool, result: String) -> void:
+	if theme_request >= 0:
+		var requested := theme_request
+		theme_request = -1
+		if result == "rewarded":
+			profile.unlock_theme(requested)
+			profile.theme_index = requested
+			profile.write_profile()
+			theme_status = "تم باز و اعمال شد."
+		else:
+			theme_status = "ویدئو کامل نشد." if result == "closed_early" else "ویدئو در دسترس نیست؛ بعداً دوباره تلاش کنید."
+		if current_screen == "settings":
+			_show_settings.call_deferred()
+		return
 	if not lan_mode or current_screen != "lan":
 		gate_action = Callable()
 		return

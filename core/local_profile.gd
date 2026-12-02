@@ -3,6 +3,7 @@ extends RefCounted
 const Rules = preload("res://core/hokm_rules.gd")
 const PATH = "user://hokm_profile_v2.cfg"
 var theme_index: int = 0
+var unlocked_themes: int = 1
 var face_pack: int = 0
 var face_alternate: bool = false
 var back_index: int = 0
@@ -25,6 +26,9 @@ func load_profile() -> void:
 	if cfg.load(PATH) != OK:
 		return
 	theme_index = clampi(int(cfg.get_value("settings", "theme", 0)),0,4)
+	unlocked_themes = (int(cfg.get_value("settings","unlocked_themes",1 | (1 << theme_index))) & 31) | 1
+	if not theme_unlocked(theme_index):
+		theme_index = 0
 	face_pack = clampi(int(cfg.get_value("settings", "face", 0)),0,5)
 	face_alternate = bool(cfg.get_value("settings","face_alternate",false))
 	back_index = clampi(int(cfg.get_value("settings", "back", 0)),0,11)
@@ -45,12 +49,19 @@ func load_profile() -> void:
 
 func write_profile() -> Error:
 	var cfg := ConfigFile.new()
-	for pair in [["theme",theme_index],["face",face_pack],["face_alternate",face_alternate],["back",back_index],["difficulty",difficulty],["speed",speed],["sound",sound],["sound_volume",sound_volume],["target",target],["kot",kot],["hakim_kot",hakim_kot]]:
+	for pair in [["theme",theme_index],["unlocked_themes",unlocked_themes],["face",face_pack],["face_alternate",face_alternate],["back",back_index],["difficulty",difficulty],["speed",speed],["sound",sound],["sound_volume",sound_volume],["target",target],["kot",kot],["hakim_kot",hakim_kot]]:
 		cfg.set_value("settings",pair[0],pair[1])
 	for pair in [["wins",wins],["losses",losses],["rounds",rounds],["kots",kots],["hakim_kots",hakim_kots]]:
 		cfg.set_value("stats",pair[0],pair[1])
 	cfg.set_value("match","snapshot",saved)
 	return cfg.save(PATH)
+
+func theme_unlocked(index: int) -> bool:
+	return index in range(5) and (unlocked_themes & (1 << index)) != 0
+
+func unlock_theme(index: int) -> void:
+	if index in range(5):
+		unlocked_themes |= (1 << index)
 
 static func snapshot(game) -> Dictionary:
 	var data := {}
